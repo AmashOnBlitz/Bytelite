@@ -19,7 +19,6 @@
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
-
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/DiagnosticOptions.h>
 #include <clang/Basic/TargetInfo.h>
@@ -33,13 +32,12 @@
 #include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <clang/Lex/PreprocessorOptions.h>
 #include <llvm/Option/ArgList.h>
-
 #include <lld/Common/Driver.h>
+#include <cstdlib>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <limits.h>
 #endif
-
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -221,6 +219,30 @@ namespace {
 			return fs::weakly_canonical(installed);
 		return {};
 	}
+
+#ifdef _WIN32
+	void ApplyBundledSysroot()
+	{
+		namespace fs = std::filesystem;
+		const fs::path sr = GetInstallRoot() / "share" / "bytelite" / "sysroot";
+		if (!fs::exists(sr / "crt" / "include")) return;
+
+		auto prepend = [](const char* var, const std::string& add) {
+			const char* old = std::getenv(var);
+			std::string v = add + (old && *old ? ";" + std::string(old) : "");
+			_putenv_s(var, v.c_str());
+		};
+		prepend("INCLUDE",
+				(sr / "crt" / "include").string() + ";" +
+				(sr / "sdk" / "include" / "ucrt").string() + ";" +
+				(sr / "sdk" / "include" / "um").string() + ";" +
+				(sr / "sdk" / "include" / "shared").string());
+		prepend("LIB",
+				(sr / "crt" / "lib" / "x86_64").string() + ";" +
+				(sr / "sdk" / "lib" / "ucrt" / "x86_64").string() + ";" +
+				(sr / "sdk" / "lib" / "um" / "x86_64").string());
+	}
+#endif
 
 	bool CompileShimInProcess(
 		const std::string& source,
@@ -503,6 +525,9 @@ bool Backend::Link(
 	bool debug,
 	std::string& error)
 {
+#ifdef _WIN32
+	void ApplyBundledSysroot();
+#endif
 	std::filesystem::path runtimeLib = FindRuntimeLibrary();
 	if (runtimeLib.empty()) {
 		namespace fs = std::filesystem;
