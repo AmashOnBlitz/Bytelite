@@ -12,7 +12,7 @@ set(BYTELET_FILE_EXT  ".byt")
 set(BYTELET_CLI_NAME  "bytelite")
 
 project(${BYTELET_LANG_NAME}
-    VERSION 0.1.0
+    VERSION 1.0.0
     LANGUAGES C CXX
 )
 
