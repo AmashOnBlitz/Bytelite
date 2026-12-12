@@ -34,6 +34,7 @@ static const std::unordered_map<std::string_view, TokenType> KEYWORDS = {
 	{ "Void",     TokenType::KwVoid },
 	{ "true",     TokenType::KwTrue },   
 	{ "false",    TokenType::KwFalse },
+	{ "null",     TokenType::KwNull },
 	{ "and",      TokenType::KwAnd },    
 	{ "or",		  TokenType::KwOr },
 	{ "not",      TokenType::KwNot },
@@ -200,8 +201,6 @@ Token Lexer::scanToken() {
 			return MakeToken(TokenType::Star);
 		}
 	}
-	// Comment handling is moved to trivia, comment code below here is dead
-	// for later reference
 	case '/': {
 		if (nxt == '=') {
 			Advance();
@@ -289,7 +288,17 @@ Token Lexer::scanToken() {
 
 	case ',': return MakeToken(TokenType::Comma);
 	case ':': return MakeToken(TokenType::Colon);
-	case '?': return MakeToken(TokenType::QuestionMark);
+	case '?': {
+		if (nxt == '.') {
+			Advance();
+			return MakeToken(TokenType::QuestionDot);
+		}
+		else if (nxt == '?') {
+			Advance();
+			return MakeToken(TokenType::QuestionQuestion);
+		}
+		return MakeToken(TokenType::QuestionMark);
+	}
 	case ';': return MakeToken(TokenType::Semicolon);
 
 	case '.': {

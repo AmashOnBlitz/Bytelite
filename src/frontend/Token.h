@@ -40,6 +40,8 @@ enum class TokenType {
 	Dot,
 	DotDot,
 	QuestionMark,
+	QuestionDot,
+	QuestionQuestion,
 
 	LineComment,
 	BlockComment,
@@ -74,6 +76,7 @@ enum class TokenType {
 
 	KwTrue,
 	KwFalse,
+	KwNull,
 
 	KwAnd,
 	KwOr,
@@ -139,6 +142,8 @@ inline const char* TokenTypeName(TokenType type) {
 	case TokenType::Dot:           return "Dot";
 	case TokenType::DotDot:        return "DotDot";
 	case TokenType::QuestionMark:  return "QuestionMark";
+	case TokenType::QuestionDot:   return "QuestionDot";
+	case TokenType::QuestionQuestion: return "QuestionQuestion";
 
 	case TokenType::LineComment:   return "LineComment";
 	case TokenType::BlockComment:  return "BlockComment";
@@ -173,6 +178,7 @@ inline const char* TokenTypeName(TokenType type) {
 
 	case TokenType::KwTrue:          return "KwTrue";
 	case TokenType::KwFalse:         return "KwFalse";
+	case TokenType::KwNull:          return "KwNull";
 
 	case TokenType::KwAnd:           return "KwAnd";
 	case TokenType::KwOr:            return "KwOr";
@@ -192,4 +198,3 @@ inline const char* TokenTypeName(TokenType type) {
 	return "Unknown";
 }
 #endif // !TOKEN_H
-

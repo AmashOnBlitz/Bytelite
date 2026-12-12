@@ -21,6 +21,7 @@ struct Object;
 struct Value {
 	std::variant<
 		std::monostate,
+		std::nullptr_t,
 		long long,
 		double,
 		bool,
@@ -30,6 +31,11 @@ struct Value {
 
 	static Value Void() { 
 		return Value{}; 
+	}
+	static Value Null() {
+		Value r;
+		r.data.emplace<std::nullptr_t>(nullptr);
+		return r;
 	}
 	static Value Int(long long v) {
 		Value r;
@@ -54,6 +60,9 @@ struct Value {
 
 	bool IsVoid() const { 
 		return std::holds_alternative<std::monostate>(data); 
+	}
+	bool IsNull() const {
+		return std::holds_alternative<std::nullptr_t>(data);
 	}
 	bool IsInt() const { 
 		return std::holds_alternative<long long>(data); 
@@ -109,6 +118,8 @@ struct Object {
 
 inline std::string Value::ToString() const
 {
+	if (IsNull())
+		return "null";
 	if (IsInt())
 		return std::to_string(AsInt());
 

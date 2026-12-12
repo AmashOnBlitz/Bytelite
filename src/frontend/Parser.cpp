@@ -5,7 +5,7 @@ namespace {
 	struct ParseFailure {};
 	const int MAX_DEPTH = 100;
 	const std::vector<std::vector<TokenType>> LEVELS = {
-	{ TokenType::QuestionMark },  // ternary (lowest precedence)
+	{ TokenType::QuestionQuestion },  // null coalescing (lowest precedence)
 	{ TokenType::KwOr },
 	{ TokenType::KwAnd },
 	{ TokenType::EqualEqual, 
@@ -106,7 +106,12 @@ ExpressionPointer Parser::ParseBinary(std::size_t level) {
 
 	ExpressionPointer left = ParseBinary(level + 1);
 	if (level == 0) {
-		if (MatchAny({ TokenType::QuestionMark })) {
+		if (MatchAny({ TokenType::QuestionQuestion })) {
+			const Token op = Previous();
+			ExpressionPointer right = ParseBinary(level + 1);
+			left = std::make_unique<NullCoalesceExpr>(std::move(left), std::move(right), op.line, op.column);
+		}
+		else if (MatchAny({ TokenType::QuestionMark })) {
 			const Token qmark = Previous();
 			ExpressionPointer then_expr = ParseBinary(level + 1);
 			Expect(TokenType::Colon, "expected ':' after '?' in ternary expression");
@@ -212,6 +217,11 @@ ExpressionPointer Parser::Postfix() {
 			int line = expr->line, col = expr->column;
 			expr = std::make_unique<MemberExpr>(std::move(expr), std::string(member.lexeme), line, col);
 		}
+		else if (MatchAny({ TokenType::QuestionDot })) {
+			const Token member = Expect(TokenType::Identifier, "expected a member name after '?.'");
+			int line = expr->line, col = expr->column;
+			expr = std::make_unique<NullAwareMemberExpr>(std::move(expr), std::string(member.lexeme), line, col);
+		}
 		else {
 			break;
 		}
@@ -247,6 +257,9 @@ ExpressionPointer Parser::Primary() {
 	case TokenType::KwFalse:
 		Advance();
 		return std::make_unique<BoolExpr>(false, t.line, t.column);
+	case TokenType::KwNull:
+		Advance();
+		return std::make_unique<NullExpr>(t.line, t.column);
 	case TokenType::StringLiteral: {
 		Advance();
 		std::string inner = Unescape(t.lexeme.substr(1, t.lexeme.size() - 2));
@@ -704,7 +717,8 @@ std::string Parser::ParseType(bool allowVoid)
 		TokenType::KwInt,
 		TokenType::KwFloat,
 		TokenType::KwBool,
-		TokenType::KwString})
+		TokenType::KwString,
+		TokenType::KwNull})
 		) 
 	{
 		base = std::string(Previous().lexeme);
@@ -856,6 +870,7 @@ bool Parser::IsGenericCallAhead() const
 		CheckAhead(i, TokenType::KwFloat) ||
 		CheckAhead(i, TokenType::KwBool) ||
 		CheckAhead(i, TokenType::KwString) ||
+		CheckAhead(i, TokenType::KwNull) ||
 		CheckAhead(i, TokenType::Identifier))) 
 		return false;
 	i++;

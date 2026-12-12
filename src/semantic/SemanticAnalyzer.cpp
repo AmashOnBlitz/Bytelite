@@ -206,8 +206,6 @@ void SemanticAnalyzer::DeclareFields()
 		}
 	}
 
-	// second loop, because now every field type is known:
-	// a struct cannot hold itself by value (it would be infinitely big)
 	for (auto& entry : mDeclaredTypes) {
 		const Type* type = entry.second;
 		if (type->kind != TypeKind::Struct) continue;
@@ -234,6 +232,12 @@ void SemanticAnalyzer::DeclareFields()
 
 			const Type* initType = CheckExpr(field.init, fieldType);
 			if (IsError(initType)) continue;
+
+			if (!field.isMutable && initType == mTypes.Null()) {
+				Error(field.init->line, field.init->column,
+					  "cannot initialize immutable field '" + field.name + "' of '" + type->name + "' with null; use 'var' instead");
+				continue;
+			}
 
 			if (!Coerce(field.init, fieldType)) {
 				Error(field.init->line, field.init->column,
@@ -968,7 +972,12 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 	if (decl.init) {
 		const Type* initType = CheckExpr(decl.init, declared);
 
-		if (declared) {
+		if (!decl.isMutable && initType == mTypes.Null()) {
+			Error(decl.init->line, decl.init->column,
+				  "cannot initialize immutable variable '" + decl.name + "' with null; use 'var' instead");
+			type = mTypes.Error();
+		}
+		else if (declared) {
 			if (!IsError(declared) && !IsError(initType) && !Coerce(decl.init, declared)) {
 				Error(decl.init->line, decl.init->column,
 					  "cannot initialize '" + decl.name + "' (" + declared->name + ") with a value of type "
@@ -988,7 +997,6 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 	if (!type) type = mTypes.Error();
 	decl.resolvedType = type;
 
-	// declared AFTER the init is checked so var x =x; can't see itself
 	Symbol symbol{ kind, decl.name, type, decl.isMutable, decl.line, decl.column, mNextSymbolId++ };
 	if (!Current().Declare(symbol)) {
 		const Symbol* first = Current().LookupLocal(decl.name);
@@ -1013,6 +1021,8 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 		result = mTypes.Bool();
 	else if (dynamic_cast<StringExpr*>(&e))
 		result = mTypes.String();
+	else if (dynamic_cast<NullExpr*>(&e))
+		result = mTypes.Null();
 	else if (auto* ident = dynamic_cast<IdentExpr*>(&e))
 		result = CheckIdent(*ident);
 	else if (auto* unary = dynamic_cast<UnaryExpr*>(&e))
@@ -1033,6 +1043,10 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 		result = CheckInterpolated(*interp);
 	else if (auto* tern = dynamic_cast<TernaryExpr*>(&e))
 		result = CheckTernary(*tern);
+	else if (auto* nc = dynamic_cast<NullCoalesceExpr*>(&e))
+		result = CheckNullCoalesce(*nc);
+	else if (auto* nam = dynamic_cast<NullAwareMemberExpr*>(&e))
+		result = CheckNullAwareMember(*nam);
 
 	e.type = result;
 	return result;
@@ -1129,6 +1143,10 @@ const Type* SemanticAnalyzer::BinaryResult(const std::string& op, const Type* le
 		(left->kind == TypeKind::Int || left->kind == TypeKind::Float ||
 		 left->kind == TypeKind::Bool || left->kind == TypeKind::String);
 
+	const bool leftIsNull = (left == mTypes.Null());
+	const bool rightIsNull = (right == mTypes.Null());
+	const bool eitherNull = leftIsNull || rightIsNull;
+
 	if (op == "and" || op == "or") {
 		if (left == mTypes.Bool() && right == mTypes.Bool()) return mTypes.Bool();
 		return nullptr;
@@ -1153,7 +1171,7 @@ const Type* SemanticAnalyzer::BinaryResult(const std::string& op, const Type* le
 		return nullptr;
 	}
 	if (op == "==" || op == "!=") {
-		if (bothNumeric || sameBasic) return mTypes.Bool();
+		if (bothNumeric || sameBasic || eitherNull) return mTypes.Bool();
 		return nullptr;
 	}
 	return nullptr;
@@ -1451,7 +1469,6 @@ const Type* SemanticAnalyzer::CheckConstructor(CallExpr& call, const Type* type,
 		return type;
 	}
 
-	// class
 	std::vector<const FunctionSymbol*> inits;
 	for (const FunctionSymbol* fn : mFunctions.FindByName("init")) {
 		if (fn->isMethod && fn->owner == type)
@@ -1854,7 +1871,21 @@ const Type* SemanticAnalyzer::CheckTernary(TernaryExpr& ternary)
 
 	if (then_type == else_type) return then_type;
 
-	// Try to find common type via coercion
+	if (then_type == mTypes.Null()) {
+		auto cast = std::make_unique<CastExpr>(std::move(ternary.then_expr), else_type->name, ternary.then_expr->line, ternary.then_expr->column);
+		cast->type = else_type;
+		cast->isImplicit = true;
+		ternary.then_expr = std::move(cast);
+		return else_type;
+	}
+	if (else_type == mTypes.Null()) {
+		auto cast = std::make_unique<CastExpr>(std::move(ternary.else_expr), then_type->name, ternary.else_expr->line, ternary.else_expr->column);
+		cast->type = then_type;
+		cast->isImplicit = true;
+		ternary.else_expr = std::move(cast);
+		return then_type;
+	}
+
 	if (then_type == mTypes.Int() && else_type == mTypes.Float()) {
 		Widen(ternary.then_expr);
 		return mTypes.Float();
@@ -1869,10 +1900,102 @@ const Type* SemanticAnalyzer::CheckTernary(TernaryExpr& ternary)
 	return mTypes.Error();
 }
 
+const Type* SemanticAnalyzer::CheckNullCoalesce(NullCoalesceExpr& nc)
+{
+	const Type* leftType = CheckExpr(nc.left);
+	if (IsError(leftType)) return mTypes.Error();
+
+	const Type* rightType = CheckExpr(nc.right, leftType);
+	if (IsError(rightType)) return mTypes.Error();
+
+	if (leftType == mTypes.Null()) {
+		auto cast = std::make_unique<CastExpr>(std::move(nc.left), rightType->name, nc.left->line, nc.left->column);
+		cast->type = rightType;
+		cast->isImplicit = true;
+		nc.left = std::move(cast);
+		return rightType;
+	}
+
+	if (rightType == mTypes.Null()) {
+		auto cast = std::make_unique<CastExpr>(std::move(nc.right), leftType->name, nc.right->line, nc.right->column);
+		cast->type = leftType;
+		cast->isImplicit = true;
+		nc.right = std::move(cast);
+		return leftType;
+	}
+
+	if (leftType == rightType) return leftType;
+
+	if (Coerce(nc.right, leftType)) return leftType;
+	if (Coerce(nc.left, rightType)) return rightType;
+
+	if (leftType == mTypes.Int() && rightType == mTypes.Float()) {
+		Widen(nc.left);
+		return mTypes.Float();
+	}
+	if (leftType == mTypes.Float() && rightType == mTypes.Int()) {
+		Widen(nc.right);
+		return mTypes.Float();
+	}
+
+	Error(nc.left->line, nc.left->column,
+		  "null coalescing branches have incompatible types: " + leftType->name + " and " + rightType->name);
+	return mTypes.Error();
+}
+
+const Type* SemanticAnalyzer::CheckNullAwareMember(NullAwareMemberExpr& nam)
+{
+	const Type* objectType = CheckExpr(nam.object);
+	if (IsError(objectType)) return mTypes.Error();
+
+	if (objectType == mTypes.Null()) {
+		return mTypes.Null();
+	}
+
+	if (objectType->kind == TypeKind::Array) {
+		if (nam.name == "length") {
+			nam.fieldIndex = -2;
+			return mTypes.Int();
+		}
+		Error(nam.line, nam.column,
+			  "arrays only have a 'length' property; '" + nam.name
+			  + "' is not one (use push/pop/insert/remove/resize/concat as methods)");
+		return mTypes.Error();
+	}
+
+	if (objectType->IsUserType()) {
+		for (std::size_t i = 0; i < objectType->fields.size(); i++) {
+			const FieldInfo& field = objectType->fields[i];
+			if (field.name != nam.name) continue;
+
+			if (field.isPrivate && mCurrentType != objectType) {
+				Error(nam.line, nam.column,
+					  "field '" + nam.name + "' of '" + objectType->name + "' is private");
+				return mTypes.Error();
+			}
+			nam.fieldIndex = static_cast<int>(i);
+			return field.type;
+		}
+
+		std::vector<std::string> options;
+		for (const FieldInfo& field : objectType->fields) options.push_back(field.name);
+		Error(nam.line, nam.column,
+			  "'" + objectType->name + "' has no field '" + nam.name + "'" + DidYouMean(nam.name, options));
+		return mTypes.Error();
+	}
+
+	Error(nam.line, nam.column, "a value of type " + objectType->name + " has no members");
+	return mTypes.Error();
+}
+
 bool SemanticAnalyzer::Coerce(ExpressionPointer& slot, const Type* wanted)
 {
 	const Type* have = slot->type;
 	if (have == wanted) return true;
+
+	if (have == mTypes.Null()) {
+		return false;
+	}
 
 	if (have == mTypes.Int() && wanted == mTypes.Float()) {
 		Widen(slot);

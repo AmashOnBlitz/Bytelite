@@ -1,0 +1,42 @@
+fn main() -> Int {
+    // Basic null tests
+    var n = null;
+    if (n != null) { return 1; }
+    
+    // Null comparisons
+    if (!(null == null)) { return 2; }
+    if (null == 5) { return 3; }
+    if (5 == null) { return 4; }
+    if (!(null != 5)) { return 5; }
+    
+    // Ternary with null
+    var a: Int = null;
+    var b = a == null ? 10 : a;
+    if (b != 10) { return 6; }
+    
+    // Null coalescing
+    var c: Int = null;
+    var d = c ?? 42;
+    if (d != 42) { return 7; }
+    
+    c = 100;
+    d = c ?? 42;
+    if (d != 100) { return 8; }
+    
+    // Null-aware access
+    struct P { var x: Int; }
+    var p: P = P(10);
+    var px = p?.x;
+    if (px != 10) { return 9; }
+    
+    var nullP: P = null;
+    var nullPx = nullP?.x;
+    // nullPx is null
+    
+    // Value type null comparison
+    let z = 0;
+    if (z == null) { return 10; }
+    
+    print("NULL BASIC TESTS PASSED");
+    return 0;
+}

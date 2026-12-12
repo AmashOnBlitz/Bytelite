@@ -114,6 +114,8 @@ private:
 	const Type* CheckCast(CastExpr& cast);
 	const Type* CheckInterpolated(InterpolatedExpr& interp);
 	const Type* CheckTernary(TernaryExpr& ternary);
+	const Type* CheckNullCoalesce(class NullCoalesceExpr& nc);
+	const Type* CheckNullAwareMember(class NullAwareMemberExpr& nam);
 
 	const Type* BinaryResult(
 		const std::string& op,

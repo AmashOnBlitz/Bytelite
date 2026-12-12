@@ -86,6 +86,8 @@ private:
 	llvm::Value* EmitCast(const CastExpr& cast);
 	llvm::Value* EmitInterpolated(const InterpolatedExpr& interp);
 	llvm::Value* EmitTernary(const TernaryExpr& ternary);
+	llvm::Value* EmitNullCoalesce(const NullCoalesceExpr& nc);
+	llvm::Value* EmitNullAwareMember(const NullAwareMemberExpr& nam);
 	llvm::Value* EmitText(const Expression& expr, const FunctionSymbol* converter);
 	llvm::Value* EmitStringOp(const std::string& op, llvm::Value* left, llvm::Value* right);
 	llvm::Value* EmitArray(const ArrayExpr& array);
@@ -103,6 +105,7 @@ private:
 	llvm::Value* ObjectPlace(const Expression& object);
 	llvm::Value* ElementPlace(const IndexExpr& index);
 	llvm::Value* FieldPlace(const MemberExpr& member);
+	llvm::Value* FieldPlaceForNullAware(const NullAwareMemberExpr& member, llvm::Value* objectVal);
 
 	llvm::Value* Arith(
 		const std::string& op,
@@ -150,5 +153,4 @@ private:
 	std::map<const Type*, llvm::StructType*> mStructs;
 	std::vector<LoopTargets> mLoops;
 };
-
 #endif // !CODEGEN_H

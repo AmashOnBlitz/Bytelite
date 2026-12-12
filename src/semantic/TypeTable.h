@@ -32,6 +32,10 @@ public:
 	{
 		return mString; 
 	}
+	const Type* Null() const
+	{
+		return mNull;
+	}
 
 	const Type* ArrayOf(const Type* element);
 	const Type* FunctionOf(
@@ -62,6 +66,7 @@ private:
 	Type* mFloat;
 	Type* mBool;
 	Type* mString;
+	Type* mNull;
 };
 
 #endif // !TYPETABLE_H

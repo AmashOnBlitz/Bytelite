@@ -14,7 +14,8 @@ enum class TypeKind {
 	Array,
 	Struct,
 	Class,
-	Function
+	Function,
+	Null
 };
 
 class Type;

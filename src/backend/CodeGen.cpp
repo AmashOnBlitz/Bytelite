@@ -93,6 +93,8 @@ llvm::Type* CodeGen::LowerType(const Type* type, int line, int column)
 		return mBuilder.getInt1Ty();
 	if (type == mTypes.String())
 		return mBuilder.getPtrTy();
+	if (type == mTypes.Null())
+		return mBuilder.getInt8Ty();
 	if (type->kind == TypeKind::Array) {
 		LowerType(type->element, line, column);
 		return mBuilder.getPtrTy();
@@ -317,6 +319,8 @@ llvm::Value* CodeGen::ZeroValue(const Type* type, int line, int column)
 {
 	if (type == mTypes.String())
 		return StringConstant("");
+	if (type == mTypes.Null())
+		return mBuilder.getInt8(0);
 	if (type->kind == TypeKind::Array)
 		return NewArray(LowerType(type->element, line, column), mBuilder.getInt64(0));
 	if (type->kind == TypeKind::Struct) {
@@ -783,6 +787,10 @@ llvm::Value* CodeGen::Expr(const Expression& expr)
 		return mBuilder.getInt1(flag->value);
 	}
 
+	if (auto* nullExpr = dynamic_cast<const NullExpr*>(&expr)) {
+		return mBuilder.getInt8(0);
+	}
+
 	if (auto* ident = dynamic_cast<const IdentExpr*>(&expr)) {
 		if (ident->constant)
 			return EmitConstant(*ident->constant, ident->line, ident->column);
@@ -814,6 +822,12 @@ llvm::Value* CodeGen::Expr(const Expression& expr)
 
 	if (auto* tern = dynamic_cast<const TernaryExpr*>(&expr))
 		return EmitTernary(*tern);
+
+	if (auto* nc = dynamic_cast<const NullCoalesceExpr*>(&expr))
+		return EmitNullCoalesce(*nc);
+
+	if (auto* nam = dynamic_cast<const NullAwareMemberExpr*>(&expr))
+		return EmitNullAwareMember(*nam);
 
 	if (auto* array = dynamic_cast<const ArrayExpr*>(&expr))
 		return EmitArray(*array);
@@ -988,7 +1002,38 @@ llvm::Value* CodeGen::EmitBinary(const BinaryExpr& binary)
 	if (binary.op == "and" || binary.op == "or")
 		return EmitLogic(binary);
 
-	const Type* operandType = binary.left->type;
+	const Type* leftType = binary.left->type;
+	const Type* rightType = binary.right->type;
+	
+	const bool leftIsNull = (leftType == mTypes.Null());
+	const bool rightIsNull = (rightType == mTypes.Null());
+	const bool eitherNull = leftIsNull || rightIsNull;
+	
+	if (eitherNull && (binary.op == "==" || binary.op == "!=")) {
+		llvm::Value* leftVal = Expr(*binary.left);
+		llvm::Value* rightVal = Expr(*binary.right);
+		
+		if (leftIsNull && rightIsNull) {
+			return binary.op == "==" ? mBuilder.getInt1(true) : mBuilder.getInt1(false);
+		}
+		
+		const Type* nonNullType = leftIsNull ? rightType : leftType;
+		llvm::Value* nonNullVal = leftIsNull ? rightVal : leftVal;
+		
+		llvm::Value* cmpResult;
+		if (nonNullType == mTypes.String() || 
+			nonNullType->kind == TypeKind::Array ||
+			nonNullType->kind == TypeKind::Class) {
+			cmpResult = mBuilder.CreateICmpEQ(nonNullVal, llvm::ConstantPointerNull::get(mBuilder.getPtrTy()));
+		}
+		else {
+			cmpResult = mBuilder.getInt1(false);
+		}
+		
+		return binary.op == "==" ? cmpResult : mBuilder.CreateNot(cmpResult);
+	}
+
+	const Type* operandType = leftType;
 	LowerType(operandType, binary.line, binary.column);
 
 	llvm::Value* left = Expr(*binary.left);
@@ -1077,6 +1122,10 @@ llvm::Value* CodeGen::EmitCast(const CastExpr& cast)
 	if (from == to)
 		return value;
 
+	if (from == mTypes.Null()) {
+		return ZeroValue(to, cast.line, cast.column);
+	}
+
 	if (to == mTypes.Float())
 		return mBuilder.CreateSIToFP(value, mBuilder.getDoubleTy());
 
@@ -1136,6 +1185,133 @@ llvm::Value* CodeGen::EmitTernary(const TernaryExpr& ternary)
 	phi->addIncoming(else_val, else_end);
 
 	return phi;
+}
+
+llvm::Value* CodeGen::EmitNullCoalesce(const NullCoalesceExpr& nc)
+{
+	StoreLine(nc.line);
+	SetLoc(nc.line, nc.column);
+
+	llvm::Value* leftVal = Expr(*nc.left);
+	const Type* leftType = nc.left->type;
+
+	if (leftType == mTypes.Null()) {
+		return Expr(*nc.right);
+	}
+
+	llvm::Value* isNull;
+	if (leftType == mTypes.String() || 
+		leftType->kind == TypeKind::Array ||
+		leftType->kind == TypeKind::Class) {
+		isNull = mBuilder.CreateICmpEQ(leftVal, llvm::ConstantPointerNull::get(mBuilder.getPtrTy()));
+	}
+	else if (leftType == mTypes.Null()) {
+		isNull = mBuilder.getInt1(true);
+	}
+	else {
+		isNull = mBuilder.CreateICmpEQ(leftVal, mBuilder.getInt8(0));
+	}
+
+	llvm::BasicBlock* thenBlock = Block("nc.then");
+	llvm::BasicBlock* elseBlock = Block("nc.else");
+	llvm::BasicBlock* mergeBlock = Block("nc.merge");
+
+	mBuilder.CreateCondBr(isNull, thenBlock, elseBlock);
+
+	mBuilder.SetInsertPoint(thenBlock);
+	llvm::Value* thenVal = Expr(*nc.right);
+	llvm::BasicBlock* thenEnd = mBuilder.GetInsertBlock();
+	if (!Terminated())
+		mBuilder.CreateBr(mergeBlock);
+
+	mBuilder.SetInsertPoint(elseBlock);
+	llvm::Value* elseVal = leftVal;
+	llvm::BasicBlock* elseEnd = mBuilder.GetInsertBlock();
+	if (!Terminated())
+		mBuilder.CreateBr(mergeBlock);
+
+	mBuilder.SetInsertPoint(mergeBlock);
+	llvm::Type* resultType = LowerType(nc.type, nc.line, nc.column);
+	llvm::PHINode* phi = mBuilder.CreatePHI(resultType, 2);
+	phi->addIncoming(thenVal, thenEnd);
+	phi->addIncoming(elseVal, elseEnd);
+
+	return phi;
+}
+
+llvm::Value* CodeGen::EmitNullAwareMember(const NullAwareMemberExpr& nam)
+{
+	StoreLine(nam.line);
+	SetLoc(nam.line, nam.column);
+
+	llvm::Value* objectVal = Expr(*nam.object);
+	const Type* objectType = nam.object->type;
+
+	if (objectType == mTypes.Null()) {
+		return mBuilder.getInt8(0);
+	}
+
+	llvm::Value* isNull;
+	if (objectType == mTypes.String() || 
+		objectType->kind == TypeKind::Array ||
+		objectType->kind == TypeKind::Class) {
+		isNull = mBuilder.CreateICmpEQ(objectVal, llvm::ConstantPointerNull::get(mBuilder.getPtrTy()));
+	}
+	else {
+		isNull = mBuilder.CreateICmpEQ(objectVal, mBuilder.getInt8(0));
+	}
+
+	llvm::BasicBlock* nullBlock = Block("nam.null");
+	llvm::BasicBlock* notNullBlock = Block("nam.notnull");
+	llvm::BasicBlock* mergeBlock = Block("nam.merge");
+
+	mBuilder.CreateCondBr(isNull, nullBlock, notNullBlock);
+
+	mBuilder.SetInsertPoint(nullBlock);
+	llvm::Type* resultType = LowerType(nam.type, nam.line, nam.column);
+	llvm::Value* nullVal = llvm::Constant::getNullValue(resultType);
+	llvm::BasicBlock* nullEnd = mBuilder.GetInsertBlock();
+	if (!Terminated())
+		mBuilder.CreateBr(mergeBlock);
+
+	mBuilder.SetInsertPoint(notNullBlock);
+	llvm::Value* memberVal;
+	if (nam.fieldIndex == -2) {
+		memberVal = ArrayLength(objectVal);
+	}
+	else if (nam.fieldIndex >= 0) {
+		llvm::Value* fieldPtr = FieldPlaceForNullAware(nam, objectVal);
+		llvm::Type* fieldType = LowerType(nam.type, nam.line, nam.column);
+		memberVal = mBuilder.CreateLoad(fieldType, fieldPtr);
+	}
+	else {
+		Unsupported(nam.line, nam.column, "null-aware member access");
+		memberVal = llvm::Constant::getNullValue(resultType);
+	}
+	llvm::BasicBlock* notNullEnd = mBuilder.GetInsertBlock();
+	if (!Terminated())
+		mBuilder.CreateBr(mergeBlock);
+
+	mBuilder.SetInsertPoint(mergeBlock);
+	llvm::PHINode* phi = mBuilder.CreatePHI(resultType, 2);
+	phi->addIncoming(nullVal, nullEnd);
+	phi->addIncoming(memberVal, notNullEnd);
+
+	return phi;
+}
+
+llvm::Value* CodeGen::FieldPlaceForNullAware(const NullAwareMemberExpr& member, llvm::Value* objectVal)
+{
+	const Type* objType = member.object->type;
+	llvm::StructType* type = StructFor(objType, member.line, member.column);
+
+	if (objType->kind == TypeKind::Class) {
+		return mBuilder.CreateStructGEP(type, objectVal, static_cast<unsigned>(member.fieldIndex));
+	}
+
+	llvm::AllocaInst* slot = EntryAlloca(type, "struct.tmp");
+	mBuilder.CreateStore(objectVal, slot);
+	return mBuilder.CreateStructGEP(type, slot, static_cast<unsigned>(member.fieldIndex));
 }
 
 llvm::Value* CodeGen::EmitText(const Expression& expr, const FunctionSymbol* converter)

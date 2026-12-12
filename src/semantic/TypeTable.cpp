@@ -16,6 +16,7 @@ TypeTable::TypeTable()
 	mFloat = Make(TypeKind::Float, "Float");
 	mBool = Make(TypeKind::Bool, "Bool");
 	mString = Make(TypeKind::String, "String");
+	mNull = Make(TypeKind::Null, "Null");
 }
 
 const Type* TypeTable::ArrayOf(const Type* element)

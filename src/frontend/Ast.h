@@ -77,6 +77,16 @@ public:
 	}
 };
 
+class NullExpr : public Expression {
+public:
+	NullExpr(int l, int c) : Expression(l, c) {
+
+	}
+	OVERRIDE__TO_STRING__FUNCTION{
+		return "null";
+	}
+};
+
 class StringExpr : public Expression {
 public:
 	std::string text;
@@ -144,6 +154,34 @@ public:
 	}
 };
 
+class NullCoalesceExpr : public Expression {
+public:
+	ExpressionPointer left;
+	ExpressionPointer right;
+	NullCoalesceExpr(ExpressionPointer l, ExpressionPointer r, int l_, int c_)
+		: Expression(l_, c_), left(std::move(l)), right(std::move(r)) {
+	}
+	OVERRIDE__TO_STRING__FUNCTION{
+		return "(?? " + left->ToString() + " " + right->ToString() + ")";
+	}
+};
+
+class NullAwareMemberExpr : public Expression {
+public:
+	ExpressionPointer object;
+	std::string name;
+	int fieldIndex = -1;
+	bool isLibraryAccess = false;
+	const NativeConstant* constant = nullptr;
+	NullAwareMemberExpr(ExpressionPointer o, std::string n, int l, int c)
+		: Expression(l, c), object(std::move(o)), name(std::move(n)) {
+	}
+	OVERRIDE__TO_STRING__FUNCTION{
+		return "(?." + object->ToString() + " " + name + ")";
+	}
+};
+
+//
 //
 //class CallExpr : public Expression {
 //public:
@@ -171,7 +209,6 @@ public:
 		return "(index " + object->ToString() + " " + index->ToString() + ")";
 	}
 };
-
 
 
 class Statement {
@@ -268,7 +305,6 @@ public:
 		thenBranch(std::move(then)),
 		elseBranch(std::move(Else)) 
 	{
-
 	}
 
 	OVERRIDE__TO_STRING__FUNCTION{
@@ -286,7 +322,6 @@ public:
 
 	WhileStatement(ExpressionPointer cond, StatementPointer Body, int l, int c)
 		: Statement(l, c), condition(std::move(cond)), body(std::move(Body)) {
-
 	}
 
 	OVERRIDE__TO_STRING__FUNCTION{
@@ -363,7 +398,6 @@ public:
 	ReturnStatement(ExpressionPointer v, int l, int c)
 		: Statement(l, c), value(std::move(v)) 
 	{
-
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		std::string s = "(return";
@@ -391,7 +425,6 @@ public:
 		start(std::move(s)),
 		end(std::move(e)),
 		body(std::move(b)) {
-
 	}
 
 	OVERRIDE__TO_STRING__FUNCTION{
@@ -437,7 +470,6 @@ public:
 	std::vector<ExpressionPointer> elements;
 	ArrayExpr(std::vector<ExpressionPointer> elems, int l, int c)
 		: Expression(l, c), elements(std::move(elems)) {
-
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		std::string s = "(array";
@@ -490,7 +522,6 @@ public:
 		object(std::move(o)),
 		name(std::move(n))
 	{
-
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(member " + object->ToString() + " " + name + ")";
@@ -510,7 +541,6 @@ public:
 		: Expression(l, c),
 		expr(std::move(e)),
 		typeName(std::move(t)) {
-
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(as " + expr->ToString() + " " + typeName + ")";
@@ -578,7 +608,6 @@ public:
 		fields(std::move(f)),
 		methods(std::move(m))
 	{
-
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		std::string s = std::string(isClass ? "(class " : "(struct ") + name;
