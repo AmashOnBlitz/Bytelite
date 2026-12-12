@@ -23,6 +23,12 @@
 #include "backend/CodeGen.h"
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
+#include <limits.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace {
@@ -39,6 +45,12 @@ namespace {
 		wchar_t buffer[MAX_PATH];
 		GetModuleFileNameW(nullptr, buffer, MAX_PATH);
 		return std::filesystem::path(buffer).parent_path();
+#elif defined(__APPLE__)
+		char buffer[PATH_MAX];
+		uint32_t size = sizeof(buffer);
+		if (_NSGetExecutablePath(buffer, &size) == 0)
+			return std::filesystem::weakly_canonical(buffer).parent_path();
+		return std::filesystem::current_path();
 #else
 		char buffer[PATH_MAX];
 		ssize_t len = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
