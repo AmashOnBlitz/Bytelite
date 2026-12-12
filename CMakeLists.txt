@@ -64,8 +64,7 @@ function(bytelet_find_llvm)
             "C:/Program Files/LLVM"
             "C:/Program Files (x86)/LLVM"
             "C:/LLVM"
-            "$ENV{ProgramFiles}/LLVM"
-            "$ENV{ProgramFiles(x86)}/LLVM"
+            "$ENV{ProgramFiles\(x86\)}/LLVM"
             "$ENV{LOCALAPPDATA}/Programs/LLVM"
         )
         foreach(path ${LLVM_COMMON_PATHS})
@@ -498,6 +497,24 @@ add_executable(${BYTELET_CLI_NAME}
     src/sandbox/NT_Graphic/Common/Types/Circle.h
     src/sandbox/NT_Graphic/Common/geometryAlgorithms/Algos.h
 )
+
+# ============================================================
+# Windows Executable Icon
+# ============================================================
+
+if(WIN32)
+
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bytelite.rc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/bytelite.rc"
+        @ONLY
+    )
+
+    target_sources(${BYTELET_CLI_NAME} PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/bytelite.rc"
+    )
+
+endif()
 
 target_include_directories(${BYTELET_CLI_NAME} PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/generated"

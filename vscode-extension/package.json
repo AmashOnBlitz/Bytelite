@@ -3,7 +3,7 @@
   "displayName": "ByteLite",
   "description": "Full language support for ByteLite (.byt): vibrant highlighting, IntelliSense, diagnostics, formatting, build & run.",
   "version": "1.3.0",
-  "publisher": "bytelite",
+  "publisher": "AmashShafiJami",
   "license": "MIT",
   "icon": "images/icon.png",
   "engines": {
