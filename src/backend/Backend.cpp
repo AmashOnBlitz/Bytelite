@@ -1,4 +1,5 @@
 #include "Backend.h"
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -9,6 +10,8 @@
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
@@ -17,6 +20,22 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
+#include <clang/Basic/Diagnostic.h>
+#include <clang/Basic/DiagnosticOptions.h>
+#include <clang/Basic/TargetInfo.h>
+#include <clang/CodeGen/CodeGenAction.h>
+#include <clang/Driver/Compilation.h>
+#include <clang/Driver/Driver.h>
+#include <clang/Driver/Job.h>
+#include <clang/Driver/Tool.h>
+#include <clang/Frontend/CompilerInstance.h>
+#include <clang/Frontend/CompilerInvocation.h>
+#include <clang/Frontend/TextDiagnosticPrinter.h>
+#include <clang/Lex/PreprocessorOptions.h>
+#include <llvm/Option/ArgList.h>
+
+#include <lld/Common/Driver.h>
+
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -24,237 +43,488 @@
 #include <climits>
 #endif
 
+LLD_HAS_DRIVER(elf)
+LLD_HAS_DRIVER(coff)
+LLD_HAS_DRIVER(macho)
+LLD_HAS_DRIVER(mingw)
+
 Backend::Backend() = default;
 
 Backend::~Backend() = default;
 
 bool Backend::Initialize(llvm::Module& module, std::string& error)
 {
-        llvm::InitializeNativeTarget();
-        llvm::InitializeNativeTargetAsmPrinter();
+	llvm::InitializeNativeTarget();
+	llvm::InitializeNativeTargetAsmPrinter();
+	llvm::InitializeNativeTargetAsmParser();
 
-        const std::string name = llvm::sys::getDefaultTargetTriple();
-        llvm::TargetOptions options;
+	const std::string name = llvm::sys::getDefaultTargetTriple();
+	llvm::TargetOptions options;
 
 #if LLVM_VERSION_MAJOR >= 21
-        const llvm::Triple triple(name);
-        const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, error);
-        if (!target)
-                return false;
-        mMachine.reset(target->createTargetMachine(triple, "generic", "", options, llvm::Reloc::PIC_));
-        module.setTargetTriple(triple);
+	const llvm::Triple triple(name);
+	const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, error);
+	if (!target)
+		return false;
+	mMachine.reset(target->createTargetMachine(triple, "generic", "", options, llvm::Reloc::PIC_));
+	module.setTargetTriple(triple);
 #elif LLVM_VERSION_MAJOR >= 19
-        const llvm::Triple triple(name);
-        const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
-        if (!target)
-                return false;
-        mMachine.reset(target->createTargetMachine(triple.str(), "generic", "", options, llvm::Reloc::PIC_));
-        module.setTargetTriple(triple.str());
+	const llvm::Triple triple(name);
+	const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
+	if (!target)
+		return false;
+	mMachine.reset(target->createTargetMachine(triple.str(), "generic", "", options, llvm::Reloc::PIC_));
+	module.setTargetTriple(triple.str());
 #else
-        const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
-        if (!target)
-                return false;
-        mMachine.reset(target->createTargetMachine(name, "generic", "", options, llvm::Reloc::PIC_));
-        module.setTargetTriple(name);
+	const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
+	if (!target)
+		return false;
+	mMachine.reset(target->createTargetMachine(name, "generic", "", options, llvm::Reloc::PIC_));
+	module.setTargetTriple(name);
 #endif
 
-        if (!mMachine) {
-                error = "cannot create a target machine for " + name;
-                return false;
-        }
-        module.setDataLayout(mMachine->createDataLayout());
-        return true;
+	if (!mMachine) {
+		error = "cannot create a target machine for " + name;
+		return false;
+	}
+	module.setDataLayout(mMachine->createDataLayout());
+	return true;
 }
 
 void Backend::Optimize(llvm::Module& module, OptLevel level) {
-        llvm::LoopAnalysisManager loops;
-        llvm::FunctionAnalysisManager functions;
-        llvm::CGSCCAnalysisManager cgscc;
-        llvm::ModuleAnalysisManager modules;
+	llvm::LoopAnalysisManager loops;
+	llvm::FunctionAnalysisManager functions;
+	llvm::CGSCCAnalysisManager cgscc;
+	llvm::ModuleAnalysisManager modules;
 
 
-        llvm::PassBuilder builder(mMachine.get());
-        builder.registerModuleAnalyses(modules);
-        builder.registerCGSCCAnalyses(cgscc);
-        builder.registerFunctionAnalyses(functions);
-        builder.registerLoopAnalyses(loops);
-        builder.crossRegisterProxies(loops, functions, cgscc, modules);
+	llvm::PassBuilder builder(mMachine.get());
+	builder.registerModuleAnalyses(modules);
+	builder.registerCGSCCAnalyses(cgscc);
+	builder.registerFunctionAnalyses(functions);
+	builder.registerLoopAnalyses(loops);
+	builder.crossRegisterProxies(loops, functions, cgscc, modules);
 
-        llvm::OptimizationLevel wanted = llvm::OptimizationLevel::O0;
-        if (level == OptLevel::O1) {
-                wanted = llvm::OptimizationLevel::O1;
-        }
-        else if (level == OptLevel::O2) {
-                wanted = llvm::OptimizationLevel::O2;
-        }
-        else if (level == OptLevel::O3) {
-                wanted = llvm::OptimizationLevel::O3;
-        }
+	llvm::OptimizationLevel wanted = llvm::OptimizationLevel::O0;
+	if (level == OptLevel::O1) {
+		wanted = llvm::OptimizationLevel::O1;
+	}
+	else if (level == OptLevel::O2) {
+		wanted = llvm::OptimizationLevel::O2;
+	}
+	else if (level == OptLevel::O3) {
+		wanted = llvm::OptimizationLevel::O3;
+	}
 
-        llvm::ModulePassManager pipeline = level == OptLevel::O0
-                ? builder.buildO0DefaultPipeline(wanted)
-                : builder.buildPerModuleDefaultPipeline(wanted);
-        pipeline.run(module, modules);
+	llvm::ModulePassManager pipeline = level == OptLevel::O0
+		? builder.buildO0DefaultPipeline(wanted)
+		: builder.buildPerModuleDefaultPipeline(wanted);
+	pipeline.run(module, modules);
 }
 
 bool Backend::EmitObject(
-        llvm::Module& module,
-        const std::string& path,
-        std::string& error)
+	llvm::Module& module,
+	const std::string& path,
+	std::string& error)
 {
-        std::error_code code;
-        llvm::raw_fd_ostream out(path, code, llvm::sys::fs::OF_None);
-        if(code) {
-                error = "cannot write '" + path + "': " + code.message();
-                return false;
-        }
+	std::error_code code;
+	llvm::raw_fd_ostream out(path, code, llvm::sys::fs::OF_None);
+	if (code) {
+		error = "cannot write '" + path + "': " + code.message();
+		return false;
+	}
 
-        llvm::legacy::PassManager passes;
+	llvm::legacy::PassManager passes;
 #if LLVM_VERSION_MAJOR >= 18
-        const auto kind = llvm::CodeGenFileType::ObjectFile;
+	const auto kind = llvm::CodeGenFileType::ObjectFile;
 #else
-        const auto kind = llvm::CGFT_ObjectFile;
+	const auto kind = llvm::CGFT_ObjectFile;
 #endif
-        if (mMachine->addPassesToEmitFile(passes, out, nullptr, kind)) {
-                error = "the target cannot emit object files";
-                return false;
-        }
-        passes.run(module);
-        out.flush();
-        return true;
+	if (mMachine->addPassesToEmitFile(passes, out, nullptr, kind)) {
+		error = "the target cannot emit object files";
+		return false;
+	}
+	passes.run(module);
+	out.flush();
+	return true;
 }
 
 namespace {
 
-        std::filesystem::path GetExeDir()
-        {
+	std::filesystem::path GetExeDir()
+	{
 #ifdef _WIN32
-                wchar_t buffer[MAX_PATH];
-                DWORD len = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-                if (len == 0 || len >= MAX_PATH)
-                        return std::filesystem::current_path();
-                return std::filesystem::path(buffer).parent_path();
+		wchar_t buffer[MAX_PATH];
+		DWORD len = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+		if (len == 0 || len >= MAX_PATH)
+			return std::filesystem::current_path();
+		return std::filesystem::path(buffer).parent_path();
 #else
-                char buffer[PATH_MAX];
-                ssize_t len = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
-                if (len <= 0) {
-                        auto found = llvm::sys::findProgramByName(bytelite::build::CLINAME);
-                        if (found && !found->empty())
-                                return std::filesystem::path(*found).parent_path();
-                        return std::filesystem::current_path();
-                }
-                buffer[len] = '\0';
-                return std::filesystem::path(buffer).parent_path();
+		char buffer[PATH_MAX];
+		ssize_t len = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+		if (len <= 0) {
+			auto found = llvm::sys::findProgramByName(bytelite::build::CLINAME);
+			if (found && !found->empty())
+				return std::filesystem::path(*found).parent_path();
+			return std::filesystem::current_path();
+		}
+		buffer[len] = '\0';
+		return std::filesystem::path(buffer).parent_path();
 #endif
-        }
+	}
 
-        std::filesystem::path GetInstallRoot()
-        {
-                return GetExeDir().parent_path();
-        }
+	std::filesystem::path GetInstallRoot()
+	{
+		return GetExeDir().parent_path();
+	}
 
-        std::filesystem::path FindRuntimeLibrary()
-        {
-                namespace fs = std::filesystem;
-                const std::string filename(bytelite::build::RUNTIME_LIB_FILENAME);
-                const std::string libSubdir(bytelite::build::INSTALLED_LIB_SUBDIR);
-                if (filename.empty() || libSubdir.empty())
-                        return {};
-                fs::path candidate = GetInstallRoot() / libSubdir / filename;
-                if (fs::exists(candidate))
-                        return fs::weakly_canonical(candidate);
-                return {};
-        }
+	std::filesystem::path FindRuntimeLibrary()
+	{
+		namespace fs = std::filesystem;
+		const std::string filename(bytelite::build::RUNTIME_LIB_FILENAME);
+		const std::string libSubdir(bytelite::build::INSTALLED_LIB_SUBDIR);
+		if (filename.empty() || libSubdir.empty())
+			return {};
+		fs::path candidate = GetInstallRoot() / libSubdir / filename;
+		if (fs::exists(candidate))
+			return fs::weakly_canonical(candidate);
+		return {};
+	}
 
-        std::filesystem::path FindIncludeRoot()
-        {
-                namespace fs = std::filesystem;
-                const std::string incSubdir(bytelite::build::INSTALLED_INCLUDE_SUBDIR);
-                if (incSubdir.empty())
-                        return {};
-                fs::path root = GetInstallRoot() / incSubdir;
-                if (fs::exists(root / "backend" / "runtime" / "Runtime.h"))
-                        return fs::weakly_canonical(root);
-                return {};
-        }
+	std::filesystem::path FindIncludeRoot()
+	{
+		namespace fs = std::filesystem;
+		const std::string incSubdir(bytelite::build::INSTALLED_INCLUDE_SUBDIR);
+		if (incSubdir.empty())
+			return {};
+		fs::path root = GetInstallRoot() / incSubdir;
+		if (fs::exists(root / "backend" / "runtime" / "Runtime.h"))
+			return fs::weakly_canonical(root);
+		return {};
+	}
 
-        std::string ResolveClangDriver(std::string& error)
-        {
-                namespace fs = std::filesystem;
-                std::string compiler(bytelite::build::CLANGXX);
-                if (!compiler.empty() && fs::exists(compiler))
-                        return compiler;
+	std::filesystem::path FindClangResourceDir()
+	{
+		namespace fs = std::filesystem;
+		fs::path installed = GetInstallRoot() / "share" / "bytelite" / "clang-resource";
+		if (fs::exists(installed / "include" / "stdarg.h"))
+			return fs::weakly_canonical(installed);
+		return {};
+	}
 
-                auto found = llvm::sys::findProgramByName("clang++");
-                if (found && !found->empty())
-                        return *found;
+	bool CompileShimInProcess(
+		const std::string& source,
+		const std::filesystem::path& includeRoot,
+		const std::filesystem::path& resourceDir,
+		const std::string& triple,
+		bool debug,
+		const std::filesystem::path& outputPath,
+		std::string& error)
+	{
+		namespace fs = std::filesystem;
+		const fs::path sourcePath = outputPath.string() + ".shim.cpp";
+		{
+			std::ofstream file(sourcePath, std::ios::binary);
+			if (!file) {
+				error = "cannot write '" + sourcePath.string() + "'";
+				return false;
+			}
+			file << source;
+		}
 
-                error = "cannot find clang++; set BYTELET_LLVM_ROOT or add it to PATH";
-                return "";
-        }
+#if LLVM_VERSION_MAJOR >= 21
+		// In LLVM 21+, clang::DiagnosticOptions is a plain (non-ref-counted)
+		// class: it no longer derives from RefCountedBase, so it cannot be
+		// stored in an llvm::IntrusiveRefCntPtr. CompilerInstance::createDiagnostics
+		// and TextDiagnosticPrinter both take it by reference, and DiagnosticsEngine
+		// holds a non-owning reference, so the object must outlive every use of
+		// `diags` below. Declaring it here (before `diags`) guarantees that.
+		auto diagOpts = std::make_unique<clang::DiagnosticOptions>();
+#else
+		llvm::IntrusiveRefCntPtr<clang::DiagnosticOptions> diagOpts =
+			new clang::DiagnosticOptions();
+#endif
+		llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> realFs =
+			llvm::vfs::getRealFileSystem();
+
+		std::string diagOutput;
+		llvm::raw_string_ostream diagStream(diagOutput);
+#if LLVM_VERSION_MAJOR >= 21
+		auto diagPrinter = std::make_unique<clang::TextDiagnosticPrinter>(
+			diagStream, *diagOpts);
+		llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> diags =
+			clang::CompilerInstance::createDiagnostics(
+				*realFs, *diagOpts, diagPrinter.release(), true);
+#else
+		auto diagPrinter = std::make_unique<clang::TextDiagnosticPrinter>(
+			diagStream, diagOpts.get());
+		llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> diags =
+			clang::CompilerInstance::createDiagnostics(
+				diagOpts.get(), diagPrinter.release(), true);
+#endif
+
+		const std::string outputStr = outputPath.string();
+		const std::string sourceStr = sourcePath.string();
+		const std::string includeStr = includeRoot.string();
+		const std::string resourceStr = resourceDir.string();
+		std::vector<const char*> driverArgs = {
+				"bytelite",
+				"-x", "c++",
+				"-std=c++20",
+				"-O1",
+				"-w",
+				"-c",
+				sourceStr.c_str(),
+				"-o", outputStr.c_str(),
+		};
+		if (debug)
+			driverArgs.push_back("-g");
+		if (!includeStr.empty()) {
+			driverArgs.push_back("-I");
+			driverArgs.push_back(includeStr.c_str());
+		}
+		if (!resourceStr.empty()) {
+			driverArgs.push_back("-resource-dir");
+			driverArgs.push_back(resourceStr.c_str());
+		}
+
+		clang::driver::Driver driver(
+			"bytelite", triple, *diags, "bytelite LLVM linker", realFs);
+		driver.setCheckInputsExist(true);
+		std::unique_ptr<clang::driver::Compilation> comp(
+			driver.BuildCompilation(driverArgs));
+		if (!comp) {
+			fs::remove(sourcePath);
+			error = "driver failed to build compilation: " + diagOutput;
+			return false;
+		}
+		const clang::driver::JobList& jobs = comp->getJobs();
+		if (jobs.empty()) {
+			fs::remove(sourcePath);
+			error = "driver produced no jobs: " + diagOutput;
+			return false;
+		}
+		const auto* cmd = llvm::dyn_cast<clang::driver::Command>(&*jobs.begin());
+		if (!cmd) {
+			fs::remove(sourcePath);
+			error = "driver produced a non-Command job: " + diagOutput;
+			return false;
+		}
+		llvm::opt::ArgStringList cc1Args = cmd->getArguments();
+
+		clang::CompilerInstance ci;
+		ci.setDiagnostics(diags.get());
+#if LLVM_VERSION_MAJOR >= 21
+		clang::CompilerInvocation& invocation = ci.getInvocation();
+		if (!clang::CompilerInvocation::CreateFromArgs(
+			invocation, cc1Args, *diags, "bytelite"))
+		{
+			fs::remove(sourcePath);
+			error = "invalid cc1 invocation: " + diagOutput;
+			return false;
+		}
+		ci.createFileManager();
+		ci.createSourceManager();
+#else
+		auto invocationPtr = std::make_shared<clang::CompilerInvocation>();
+		if (!clang::CompilerInvocation::CreateFromArgs(
+			*invocationPtr, cc1Args, *diags, "bytelite"))
+		{
+			fs::remove(sourcePath);
+			error = "invalid cc1 invocation: " + diagOutput;
+			return false;
+		}
+		ci.setInvocation(invocationPtr);
+		ci.createFileManager(realFs);
+		ci.createSourceManager(ci.getFileManager());
+#endif
+		if (!ci.InitializeSourceManager(
+			clang::FrontendInputFile(sourcePath.string(), clang::InputKind()))) {
+			fs::remove(sourcePath);
+			error = "cannot open shim source: " + diagOutput;
+			return false;
+		}
+
+		clang::EmitObjAction action;
+		if (!ci.ExecuteAction(action)) {
+			fs::remove(sourcePath);
+			error = "in-process compile failed: " + diagOutput;
+			return false;
+		}
+
+		fs::remove(sourcePath);
+		if (!diagOutput.empty())
+			llvm::errs() << diagOutput;
+		return true;
+	}
+
+	std::string LldFlavorForTriple(const llvm::Triple& triple)
+	{
+		switch (triple.getObjectFormat()) {
+		case llvm::Triple::COFF:
+			return "coff";
+		case llvm::Triple::MachO:
+			return "macho";
+		case llvm::Triple::ELF:
+		default:
+			return "elf";
+		}
+	}
+
+	bool LinkInProcess(
+		const std::vector<std::string>& objects,
+		const std::filesystem::path& output,
+		const std::string& triple,
+		bool debug,
+		std::string& error)
+	{
+		const llvm::Triple t(triple);
+		const std::string flavor = LldFlavorForTriple(t);
+
+#if LLVM_VERSION_MAJOR >= 21
+		// In LLVM 21+, clang::DiagnosticOptions is a plain (non-ref-counted)
+		// class: it no longer derives from RefCountedBase, so it cannot be
+		// stored in an llvm::IntrusiveRefCntPtr. CompilerInstance::createDiagnostics
+		// and TextDiagnosticPrinter both take it by reference, and DiagnosticsEngine
+		// holds a non-owning reference, so the object must outlive every use of
+		// `diags` below. Declaring it here (before `diags`) guarantees that.
+		auto diagOpts = std::make_unique<clang::DiagnosticOptions>();
+#else
+		llvm::IntrusiveRefCntPtr<clang::DiagnosticOptions> diagOpts =
+			new clang::DiagnosticOptions();
+#endif
+		llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> realFs =
+			llvm::vfs::getRealFileSystem();
+		std::string diagOutput;
+		llvm::raw_string_ostream diagStream(diagOutput);
+#if LLVM_VERSION_MAJOR >= 21
+		auto diagPrinter = std::make_unique<clang::TextDiagnosticPrinter>(
+			diagStream, *diagOpts);
+		llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> diags =
+			clang::CompilerInstance::createDiagnostics(
+				*realFs, *diagOpts, diagPrinter.release(), true);
+#else
+		auto diagPrinter = std::make_unique<clang::TextDiagnosticPrinter>(
+			diagStream, diagOpts.get());
+		llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> diags =
+			clang::CompilerInstance::createDiagnostics(
+				diagOpts.get(), diagPrinter.release(), true);
+#endif
+
+		const std::string outputStr = output.string();
+		std::deque<std::string> argStorage;
+		argStorage.push_back("bytelite");
+		for (const std::string& o : objects)
+			argStorage.push_back(o);
+		argStorage.push_back("-o");
+		argStorage.push_back(outputStr);
+		if (debug)
+			argStorage.push_back("-g");
+
+		std::vector<const char*> driverArgs;
+		for (const std::string& a : argStorage)
+			driverArgs.push_back(a.c_str());
+
+		clang::driver::Driver driver(
+			"bytelite", triple, *diags, "bytelite LLVM linker", realFs);
+		driver.setCheckInputsExist(false);
+		std::unique_ptr<clang::driver::Compilation> comp(
+			driver.BuildCompilation(driverArgs));
+		if (!comp) {
+			error = "driver failed to build link compilation: " + diagOutput;
+			return false;
+		}
+
+		std::deque<std::string> linkArgStorage;
+		std::vector<const char*> argv;
+		if (flavor == "elf")
+			linkArgStorage.push_back("ld.lld");
+		else if (flavor == "coff")
+			linkArgStorage.push_back("lld-link");
+		else
+			linkArgStorage.push_back("ld64.lld");
+
+		const clang::driver::JobList& jobs = comp->getJobs();
+		bool gotLink = false;
+		for (const auto& job : jobs) {
+			const auto* cmd = llvm::dyn_cast<clang::driver::Command>(&job);
+			if (!cmd) continue;
+			for (const auto* arg : cmd->getArguments())
+				linkArgStorage.push_back(arg);
+			gotLink = true;
+			break;
+		}
+		if (!gotLink) {
+			error = "driver produced no link command: " + diagOutput;
+			return false;
+		}
+		if (flavor == "elf") {
+			linkArgStorage.push_back("-lstdc++");
+			linkArgStorage.push_back("-lm");
+		}
+
+		for (const std::string& a : linkArgStorage)
+			argv.push_back(a.c_str());
+
+		std::string lldOut;
+		llvm::raw_string_ostream lldStream(lldOut);
+		bool ok = false;
+		if (flavor == "elf")
+			ok = lld::elf::link(argv, llvm::nulls(), lldStream, false, false);
+		else if (flavor == "coff")
+			ok = lld::coff::link(argv, llvm::nulls(), lldStream, false, false);
+		else if (flavor == "macho")
+			ok = lld::macho::link(argv, llvm::nulls(), lldStream, false, false);
+		if (!ok) {
+			error = "in-process link failed: " + lldOut;
+			return false;
+		}
+		return true;
+	}
 
 }
 
 bool Backend::Link(
-        const std::string& object,
-        const std::string& shim,
-        const std::string& output,
-        bool debug,
-        std::string& error)
+	const std::string& object,
+	const std::string& shim,
+	const std::string& output,
+	bool debug,
+	std::string& error)
 {
-        std::string compiler = ResolveClangDriver(error);
-        if (compiler.empty())
-                return false;
+	std::filesystem::path runtimeLib = FindRuntimeLibrary();
+	if (runtimeLib.empty()) {
+		namespace fs = std::filesystem;
+		fs::path tried = GetInstallRoot()
+			/ std::string(bytelite::build::INSTALLED_LIB_SUBDIR)
+			/ std::string(bytelite::build::RUNTIME_LIB_FILENAME);
+		error = "Bytelite runtime library '" + std::string(bytelite::build::RUNTIME_LIB_FILENAME)
+			+ "' was not found at '" + tried.string() + "'";
+		return false;
+	}
 
-        std::filesystem::path runtimeLib = FindRuntimeLibrary();
-        if (runtimeLib.empty()) {
-                namespace fs = std::filesystem;
-                fs::path tried = GetInstallRoot()
-                        / std::string(bytelite::build::INSTALLED_LIB_SUBDIR)
-                        / std::string(bytelite::build::RUNTIME_LIB_FILENAME);
-                error = "Bytelite runtime library '" + std::string(bytelite::build::RUNTIME_LIB_FILENAME)
-                        + "' was not found at '" + tried.string() + "'";
-                return false;
-        }
+	std::filesystem::path includeRoot = FindIncludeRoot();
+	if (includeRoot.empty()) {
+		error = "Bytelite native headers were not found under '"
+			+ std::string(bytelite::build::INSTALLED_INCLUDE_SUBDIR) + "'";
+		return false;
+	}
 
-        std::filesystem::path includeRoot = FindIncludeRoot();
-        if (includeRoot.empty()) {
-                error = "Bytelite native headers were not found under '"
-                        + std::string(bytelite::build::INSTALLED_INCLUDE_SUBDIR) + "'";
-                return false;
-        }
+	std::filesystem::path resourceDir = FindClangResourceDir();
+	if (resourceDir.empty()) {
+		error = "Clang resource directory not found under share/bytelite/clang-resource";
+		return false;
+	}
 
-        const std::string shimPath = output + ".shim.cpp";
-        {
-                std::ofstream file(shimPath, std::ios::binary);
-                if (!file) {
-                        error = "cannot write '" + shimPath + "'";
-                        return false;
-                }
-                file << shim;
-        }
+	const std::string triple = llvm::sys::getDefaultTargetTriple();
 
-        std::vector<std::string> words = {
-                compiler,
-                "-std=c++20",
-                "-O1",
-                "-w",
-                "-I", includeRoot.string(),
-                object,
-                shimPath,
-                runtimeLib.string(),
-                "-o",
-                output
-        };
-        if (debug) words.push_back("-g");
-        std::vector<llvm::StringRef> arguments(words.begin(), words.end());
+	const std::filesystem::path shimObj = output + ".shim.o";
+	if (!CompileShimInProcess(shim, includeRoot, resourceDir, triple, debug, shimObj, error)) {
+		std::filesystem::remove(shimObj);
+		return false;
+	}
 
-        std::string message;
-        int rc = llvm::sys::ExecuteAndWait(compiler, arguments, std::nullopt, {}, 0, 0, &message);
-        std::filesystem::remove(shimPath);
-        if (rc != 0) {
-                error = message.empty() ? "linking failed" : message;
-                return false;
-        }
-        return true;
+	std::vector<std::string> objects = { object, shimObj.string(), runtimeLib.string() };
+	bool ok = LinkInProcess(objects, output, triple, debug, error);
+	std::filesystem::remove(shimObj);
+	return ok;
 }

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+﻿cmake_minimum_required(VERSION 3.20)
 
 # Hot Reload for MSVC
 if (POLICY CMP0141)
@@ -139,6 +139,71 @@ llvm_map_components_to_libnames(
     native
 )
 
+# Use the shared LLVM library (libLLVM-19.so).
+if (LLVM_LINK_LLVM_DYLIB)
+    set(BYTELET_LLVM_LIBS "LLVM")
+endif()
+
+# Clang: prefer the single shared clang-cpp library when that target exists;
+# otherwise fall back to the individual static Clang component targets.
+# A static LLVM/Clang build (the common case on Windows + vcpkg x64-windows-static)
+# produces no clang-cpp target, so linking "clang-cpp" makes the linker search for
+# clang-cpp.lib and fail with LNK1104. The component targets are created by
+# find_package(Clang) via ClangTargets.cmake and are named like the libraries
+# themselves (clangBasic, clangFrontend, ...).
+if (TARGET clang-cpp)
+    set(BYTELET_CLANG_LIBS clang-cpp)
+else()
+    # High-level → low-level ordering helps static linkers that do not get full
+    # transitive INTERFACE_LINK_LIBRARIES from every Clang import target.
+    set(_BYTELET_CLANG_COMPONENTS
+        clangInstallAPI
+        clangDependencyScanning
+        clangDirectoryWatcher
+        clangTooling
+        clangToolingRefactoring
+        clangToolingInclusions
+        clangToolingCore
+        clangTransformer
+        clangIndex
+        clangCrossTU
+        clangARCMigrate
+        clangRewriteFrontend
+        clangStaticAnalyzerFrontend
+        clangStaticAnalyzerCheckers
+        clangStaticAnalyzerCore
+        clangCodeGen
+        clangFrontend
+        clangDriver
+        clangSerialization
+        clangParse
+        clangSema
+        clangAnalysis
+        clangASTMatchers
+        clangEdit
+        clangRewrite
+        clangAST
+        clangLex
+        clangAPINotes
+        clangSupport
+        clangBasic
+    )
+    set(BYTELET_CLANG_LIBS "")
+    foreach(_comp IN LISTS _BYTELET_CLANG_COMPONENTS)
+        if (TARGET ${_comp})
+            list(APPEND BYTELET_CLANG_LIBS ${_comp})
+        endif()
+    endforeach()
+    if (NOT BYTELET_CLANG_LIBS)
+        message(FATAL_ERROR
+            "No Clang libraries found: 'clang-cpp' is not a target and none of "
+            "the individual clang component targets (clangBasic, clangFrontend, ...) "
+            "were found. Verify that find_package(Clang) succeeded "
+            "(Clang_DIR=\"${Clang_DIR}\", BYTELET_LLVM_ROOT=\"${BYTELET_LLVM_ROOT}\").")
+    endif()
+    message(STATUS "Clang libraries (static components): ${BYTELET_CLANG_LIBS}")
+endif()
+
 function(bytelet_sanitize_llvm_link_libs target)
     get_target_property(_libs ${target} INTERFACE_LINK_LIBRARIES)
     if (NOT _libs)
@@ -192,6 +257,10 @@ message(STATUS "Clang executable: ${BYTELET_CLANG_EXECUTABLE}")
 message(STATUS "Clang++ executable: ${BYTELET_CLANGXX_EXECUTABLE}")
 message(STATUS "LLD executable: ${BYTELET_LLD_EXECUTABLE}")
 message(STATUS "LLD linker: ${BYTELET_LLD_LINK_EXECUTABLE}")
+
+# LLD as static component libraries
+find_package(LLD REQUIRED CONFIG)
+message(STATUS "LLD package: ${LLD_PACKAGE_VERSION} (dir=${LLD_DIR})")
 
 if (NOT TARGET ZLIB::ZLIB)
     find_package(ZLIB QUIET CONFIG)
@@ -441,6 +510,13 @@ target_include_directories(${BYTELET_CLI_NAME} SYSTEM PRIVATE
 
 target_link_libraries(${BYTELET_CLI_NAME} PRIVATE
     ${BYTELET_LLVM_LIBS}
+    ${BYTELET_CLANG_LIBS}
+    lldCommon
+    lldELF
+    lldCOFF
+    lldMachO
+    lldMinGW
+    lldWasm
     ZLIB::ZLIB
     zstd::libzstd_static
     bytelite_runtime
@@ -450,6 +526,7 @@ if (MSVC)
     target_compile_options(${BYTELET_CLI_NAME} PRIVATE
         /W4
         /permissive-
+        /Zc:preprocessor
     )
 else()
     target_compile_options(${BYTELET_CLI_NAME} PRIVATE
@@ -502,6 +579,26 @@ install(FILES
 install(DIRECTORY src/stdlib/
     DESTINATION share/bytelite/stdlib
     FILES_MATCHING PATTERN "*.byt")
+
+# Clang resource directory
+if (BYTELET_LLVM_ROOT AND EXISTS "${BYTELET_LLVM_ROOT}/lib/clang")
+    file(GLOB _CLANG_RESOURCE_VERSIONS RELATIVE "${BYTELET_LLVM_ROOT}/lib/clang"
+         "${BYTELET_LLVM_ROOT}/lib/clang/*")
+    list(SORT _CLANG_RESOURCE_VERSIONS COMPARE NATURAL)
+    list(REVERSE _CLANG_RESOURCE_VERSIONS)
+    list(POP_FRONT _CLANG_RESOURCE_VERSIONS BYTELET_CLANG_RESOURCE_VERSION)
+    set(BYTELET_CLANG_RESOURCE_DIR
+        "${BYTELET_LLVM_ROOT}/lib/clang/${BYTELET_CLANG_RESOURCE_VERSION}")
+    install(DIRECTORY "${BYTELET_CLANG_RESOURCE_DIR}/"
+        DESTINATION share/bytelite/clang-resource)
+    # Mirror into build tree so tests can run without `cmake --install`.
+    add_custom_target(bytelite_clang_resource ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${BYTELET_CLANG_RESOURCE_DIR}"
+            "${BYTELET_BUILD_TREE_ROOT}/share/bytelite/clang-resource"
+        COMMENT "Stage Clang resource directory")
+    add_dependencies(${BYTELET_CLI_NAME} bytelite_clang_resource)
+endif()
 
 export(TARGETS ${BYTELET_CLI_NAME} bytelite_runtime
     FILE "${CMAKE_CURRENT_BINARY_DIR}/ByteliteTargets.cmake")

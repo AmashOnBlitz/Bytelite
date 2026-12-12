@@ -1,99 +1,454 @@
 {
-  "name": "Bytelite",
+  "name": "ByteLite",
   "scopeName": "source.byt",
-  "fileTypes": [ "byt" ],
+  "fileTypes": [
+    "byt"
+  ],
   "patterns": [
-    { "include": "#comment" },
-    { "include": "#string" },
-    { "include": "#import" },
-    { "include": "#var" },
-    { "include": "#number" },
-    { "include": "#fn" },
-    { "include": "#arrow" },
-    { "include": "#colon" },
-    { "include": "#keyword" },
-    { "include": "#type" },
-    { "include": "#builtin" },
-    { "include": "#interpolation" },
-    { "include": "#array" },
-    { "include": "#range" },
-    { "include": "#identifier" },
-    { "include": "#operator" }
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#import"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#expression"
+    }
   ],
   "repository": {
-    "comment": {
+    "comments": {
       "patterns": [
-        { "name": "comment.line.double-slash", "match": "//.*" },
-        { "name": "comment.block", "begin": "/\\*", "end": "\\*/" }
-      ]
-    },
-    "string": {
-      "name": "string.quoted.double",
-      "begin": "\"",
-      "end": "\"",
-      "patterns": [
-        { "name": "constant.character.escape", "match": "\\\\[ntr0\\\"\\$\\\\]" },
-        { "include": "#interpolation" }
+        {
+          "name": "comment.line.double-slash.byt",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.byt",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
       ]
     },
     "import": {
-      "name": "keyword.control.import",
-      "match": "\\bimport\\b"
+      "match": "\\b(import)\\s+(\"[^\"\\n]*\")",
+      "captures": {
+        "1": {
+          "name": "keyword.control.import.byt"
+        },
+        "2": {
+          "name": "string.quoted.double.import.byt"
+        }
+      }
     },
-    "var": {
-      "name": "keyword.control.var",
-      "match": "\\bvar\\b"
-    },
-    "fn": {
-      "name": "keyword.control.function",
-      "match": "\\bfn\\b"
-    },
-    "arrow": {
-      "name": "keyword.operator",
-      "match": "->"
-    },
-    "colon": {
-      "name": "punctuation.separator",
-      "match": ":"
-    },
-    "keyword": {
-      "name": "keyword",
-      "match": "\\b(let|if|else|for|while|return|break|continue|in|true|false|and|or|not)\\b"
-    },
-    "type": {
-      "name": "storage.type",
-      "match": "\\b(int|float|bool|string|void)\\b"
-    },
-    "builtin": {
-      "name": "entity.name.function",
-      "match": "\\b(print|len|input|range|type|str|int|float|bool)\\b"
-    },
-    "interpolation": {
-      "name": "string.interpolated",
-      "begin": "\\$\\{",
-      "end": "\\}",
+    "declarations": {
       "patterns": [
-        { "include": "#keyword" },
-        { "include": "#identifier" },
-        { "include": "#number" },
-        { "include": "#operator" }
+        {
+          "match": "\\b(native\\s+)?(fn)\\s+(operator)\\s*(\\[\\]|<=|>=|==|[-+*/%<>])",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.native.byt"
+            },
+            "2": {
+              "name": "storage.type.function.byt"
+            },
+            "3": {
+              "name": "storage.modifier.operator.byt"
+            },
+            "4": {
+              "name": "entity.name.function.operator.byt"
+            }
+          }
+        },
+        {
+          "match": "\\b(native\\s+)?(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.native.byt"
+            },
+            "2": {
+              "name": "storage.type.function.byt"
+            },
+            "3": {
+              "name": "entity.name.function.byt"
+            }
+          }
+        },
+        {
+          "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.struct.byt"
+            },
+            "2": {
+              "name": "entity.name.type.struct.byt"
+            }
+          }
+        },
+        {
+          "match": "\\b(class)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.class.byt"
+            },
+            "2": {
+              "name": "entity.name.type.class.byt"
+            }
+          }
+        },
+        {
+          "match": "\\b(let)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.let.byt"
+            },
+            "2": {
+              "name": "variable.other.constant.byt"
+            }
+          }
+        },
+        {
+          "match": "\\b(var)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.var.byt"
+            },
+            "2": {
+              "name": "variable.other.readwrite.byt"
+            }
+          }
+        }
       ]
     },
-    "array": {
-      "name": "punctuation.bracket",
-      "match": "\\[|\\]"
+    "expression": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#modifiers"
+        },
+        {
+          "include": "#control"
+        },
+        {
+          "include": "#logical"
+        },
+        {
+          "include": "#cast"
+        },
+        {
+          "include": "#bool"
+        },
+        {
+          "include": "#self"
+        },
+        {
+          "include": "#legacy-type"
+        },
+        {
+          "include": "#type"
+        },
+        {
+          "include": "#declarations"
+        },
+        {
+          "include": "#generic-call"
+        },
+        {
+          "include": "#call"
+        },
+        {
+          "include": "#member"
+        },
+        {
+          "include": "#constant"
+        },
+        {
+          "include": "#operator"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#identifier"
+        }
+      ]
     },
-    "range": {
-      "name": "keyword.operator",
-      "match": "\\.\\."
+    "string": {
+      "name": "string.quoted.double.byt",
+      "begin": "\"",
+      "end": "\"|(?=$)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.byt"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.byt"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.byt",
+          "match": "\\\\[ntr0\\\\\"$]"
+        },
+        {
+          "name": "invalid.illegal.escape.byt",
+          "match": "\\\\."
+        },
+        {
+          "include": "#interpolation"
+        }
+      ]
     },
-    "identifier": {
-      "name": "variable.parameter",
-      "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+    "interpolation": {
+      "name": "meta.interpolation.byt",
+      "begin": "\\$\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.byt"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.byt"
+        }
+      },
+      "contentName": "meta.embedded.interpolation.byt",
+      "patterns": [
+        {
+          "include": "#brace-nested"
+        },
+        {
+          "include": "#expression"
+        }
+      ]
+    },
+    "brace-nested": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#brace-nested"
+        },
+        {
+          "include": "#expression"
+        }
+      ]
+    },
+    "number": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.byt",
+          "match": "\\b\\d+\\.\\d+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.byt",
+          "match": "\\b\\d+\\b(?!\\.\\d)"
+        },
+        {
+          "name": "invalid.illegal.number.byt",
+          "match": "\\b\\d+[A-Za-z_][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "modifiers": {
+      "name": "storage.modifier.private.byt",
+      "match": "\\b(private|native|operator)\\b"
+    },
+    "control": {
+      "patterns": [
+        {
+          "name": "keyword.control.conditional.byt",
+          "match": "\\b(if|else)\\b"
+        },
+        {
+          "name": "keyword.control.loop.byt",
+          "match": "\\b(for|while|in|break|continue)\\b"
+        },
+        {
+          "name": "keyword.control.flow.return.byt",
+          "match": "\\breturn\\b"
+        }
+      ]
+    },
+    "logical": {
+      "name": "keyword.operator.logical.word.byt",
+      "match": "\\b(and|or|not)\\b"
+    },
+    "cast": {
+      "name": "keyword.operator.cast.byt",
+      "match": "\\bas\\b"
+    },
+    "bool": {
+      "name": "constant.language.boolean.byt",
+      "match": "\\b(true|false)\\b"
+    },
+    "self": {
+      "name": "variable.language.self.byt",
+      "match": "\\bself\\b"
+    },
+    "legacy-type": {
+      "name": "invalid.deprecated.type.byt",
+      "match": "\\b(int|float|bool|string|void)\\b(?=\\s*(\\[|[,;)=>{]|$))"
+    },
+    "type": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.byt",
+          "match": "\\b(Int|Float|Bool|String|Void)\\b"
+        },
+        {
+          "name": "entity.name.type.byt",
+          "match": "(?<=:\\s|->\\s|as\\s)\\s*[A-Z][A-Za-z0-9_]*(?=\\s*(\\[|[,;)=>{]|$))"
+        },
+        {
+          "name": "entity.name.type.byt",
+          "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\s*\\[\\s*\\])"
+        }
+      ]
+    },
+    "generic-call": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(<)\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(>)(?=\\s*\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.call.byt"
+        },
+        "2": {
+          "name": "punctuation.definition.typeparameters.begin.byt"
+        },
+        "3": {
+          "name": "support.type.primitive.byt"
+        },
+        "4": {
+          "name": "punctuation.definition.typeparameters.end.byt"
+        }
+      }
+    },
+    "call": {
+      "patterns": [
+        {
+          "name": "entity.name.type.constructor.byt",
+          "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.call.byt",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "member": {
+      "patterns": [
+        {
+          "match": "(\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.byt"
+            },
+            "2": {
+              "name": "entity.name.function.member.byt"
+            }
+          }
+        },
+        {
+          "match": "(\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.byt"
+            },
+            "2": {
+              "name": "variable.other.property.byt"
+            }
+          }
+        }
+      ]
+    },
+    "constant": {
+      "name": "support.constant.math.byt",
+      "match": "\\b(pi|tau|phi|sqrt2|sqrt3|inv_sqrt3|inv_pi|inv_sqrtpi|ln2|ln10|log2e|log10e|egamma|inf|nan)\\b"
     },
     "operator": {
-      "name": "keyword.operator",
-      "match": "\\+\\+|--|\\+=|-=|\\*=|/=|==|!=|<=|>=|\\+|-|\\*|/|%|<|>|=|,|\\(|\\)|\\{|\\}"
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.byt",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.range.byt",
+          "match": "\\.\\."
+        },
+        {
+          "name": "keyword.operator.increment.byt",
+          "match": "\\+\\+|--"
+        },
+        {
+          "name": "keyword.operator.assignment.compound.byt",
+          "match": "\\+=|-=|\\*=|/="
+        },
+        {
+          "name": "keyword.operator.comparison.byt",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.assignment.byt",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.ternary.byt",
+          "match": "\\?|(?<=\\s):(?=\\s)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.byt",
+          "match": "[-+*/%]"
+        },
+        {
+          "name": "invalid.illegal.operator.byt",
+          "match": "&&|\\|\\||!(?!=)"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.type.byt",
+          "match": ":"
+        },
+        {
+          "name": "punctuation.separator.comma.byt",
+          "match": ","
+        },
+        {
+          "name": "punctuation.terminator.statement.byt",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.section.bracket.byt",
+          "match": "[\\[\\]]"
+        },
+        {
+          "name": "punctuation.section.paren.byt",
+          "match": "[()]"
+        },
+        {
+          "name": "punctuation.section.brace.byt",
+          "match": "[{}]"
+        }
+      ]
+    },
+    "identifier": {
+      "name": "variable.other.readwrite.byt",
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
     }
   }
 }

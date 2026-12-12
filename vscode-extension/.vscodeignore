@@ -1,0 +1,9 @@
+test/**
+scripts/**
+.vscode/**
+**/*.map
+**/*.ts
+.gitignore
+*.vsix
+dist/**
+node_modules/**
