@@ -73,10 +73,25 @@
           "default": "#569CD6",
           "description": "Color for functions (print, len, ...)"
         },
+        "bytelite.color.builtin": {
+          "type": "string",
+          "default": "#569CD6",
+          "description": "Color for builtin functions (print, len, input, range, type, str)"
+        },
         "bytelite.color.variable": {
           "type": "string",
           "default": "#FF8080",
           "description": "Color for variables and identifiers"
+        },
+        "bytelite.color.interpolation": {
+          "type": "string",
+          "default": "#CE9178",
+          "description": "Color for string interpolation ${...}"
+        },
+        "bytelite.color.escape": {
+          "type": "string",
+          "default": "#CE9178",
+          "description": "Color for escape characters (\\n, \\t, \\r, \\0, \\\", \\\\)"
         },
         "bytelite.color.number": {
           "type": "string",
@@ -92,6 +107,16 @@
           "type": "string",
           "default": "#D4D4D4",
           "description": "Color for operators (+, =, ==, ->, ...)"
+        },
+        "bytelite.color.separator": {
+          "type": "string",
+          "default": "#D4D4D4",
+          "description": "Color for separator (:)"
+        },
+        "bytelite.color.bracket": {
+          "type": "string",
+          "default": "#D4D4D4",
+          "description": "Color for brackets ([])"
         },
         "bytelite.color.comment": {
           "type": "string",

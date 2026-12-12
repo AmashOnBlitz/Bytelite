@@ -58,15 +58,15 @@
     },
     "keyword": {
       "name": "keyword",
-      "match": "\\b(let|if|else|for|while|return|break|continue|in|true|false|and|or|not)\\b"
+      "match": "\\b(let|if|else|for|while|return|break|continue|import|in|true|false|and|or|not|native|as|struct|class|self|operator|private)\\b"
     },
     "type": {
       "name": "storage.type",
-      "match": "\\b(int|float|bool|string|void)\\b"
+      "match": "\\b(int|float|bool|string|void|Int|Float|Bool|String|Void)\\b"
     },
     "builtin": {
-      "name": "entity.name.function",
-      "match": "\\b(print|len|input|range|type|str|int|float|bool)\\b"
+      "name": "entity.name.function.builtin",
+      "match": "\\b(print|len|input|range|type|str)\\b"
     },
     "interpolation": {
       "name": "string.interpolated",
@@ -93,7 +93,7 @@
     },
     "operator": {
       "name": "keyword.operator",
-      "match": "\\+\\+|--|\\+=|-=|\\*=|/=|==|!=|<=|>=|\\+|-|\\*|/|%|<|>|=|,|\\(|\\)|\\{|\\}"
+      "match": "\\+\\+|--|\\+=|-=|\\*=|/=|==|!=|<=|>=|\\+|-|\\*|/|%|<|>|=|,|\\(|\\)|\\{|\\}|\\?"
     }
   }
 }
