@@ -20,6 +20,10 @@ Everything from the pre-release iterations, rolled up:
 - New themes: ByteLite Midnight (dark) and ByteLite Paper (soft light); `.byt` files default to a larger editor font (`ByteLite: Set Editor Font Size…`).
 - Visible text-field cursor in light themes.
 
+## 1.1.0
+
+- Added nullable types (`Int?`, `String?`), null coalescing (`??`), null-safe access (`?.`), named struct initialization, and flow-sensitive null checks.
+
 ## 1.0.0
 
 - First release: language features, diagnostics, menu, build and run.

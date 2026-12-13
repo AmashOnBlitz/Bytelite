@@ -1,6 +1,6 @@
 ; Bytelite installer. Lives in <repo>\installer\. Build with build-installer.ps1 (or .cmd).
 #define AppName    "Bytelite"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define Publisher  "Amash"
 #define InstallSrc "..\out\windows\install\x64-release"
 #define SysrootSrc "sysroot"
