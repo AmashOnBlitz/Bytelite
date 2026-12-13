@@ -470,9 +470,6 @@ void SemanticAnalyzer::DeclareGlobals(std::vector<StatementPointer>& program)
 		auto* decl = dynamic_cast<VarDeclStatement*>(statement.get());
 		if (!decl) continue;
 
-		if (!decl->init)
-			Error(decl->line, decl->column, "global '" + decl->name + "' needs an initializer");
-
 		CheckVarDecl(*decl, SymbolKind::Global);
 	}
 }
@@ -620,10 +617,12 @@ void SemanticAnalyzer::CheckStatement(Statement& stmt)
 void SemanticAnalyzer::CheckBlock(BlockStatement& block)
 {
 	PushScope();
+	auto savedNarrowed = mNarrowed;
 	for (auto& stmt : block.statements) {
 		if (!mReachable) break;
 		CheckStatement(*stmt);
 	}
+	mNarrowed = Surviving(savedNarrowed);
 	PopScope();
 }
 
@@ -652,6 +651,7 @@ void SemanticAnalyzer::CheckAssign(AssignStatement& assign)
 			ident->isGlobal = (symbol->kind == SymbolKind::Global);
 			mutablePlace = symbol->isMutable;
 			mAssigned.insert(symbol->id);
+			mNarrowed.erase(symbol->id);
 		}
 	}
 	else if (auto* member = dynamic_cast<MemberExpr*>(assign.target.get())) {
@@ -666,6 +666,32 @@ void SemanticAnalyzer::CheckAssign(AssignStatement& assign)
 			&& member->fieldIndex < static_cast<int>(objType->fields.size()))
 		{
 			mutablePlace = objType->fields[member->fieldIndex].isMutable;
+		}
+	}
+
+	const Expression* walk = assign.target.get();
+	bool throughField = false;
+	while (walk) {
+		if (auto* m = dynamic_cast<const MemberExpr*>(walk)) {
+			throughField = true;
+			walk = m->object.get();
+		}
+		else if (auto* i = dynamic_cast<const IndexExpr*>(walk))
+			walk = i->object.get();
+		else if (auto* c = dynamic_cast<const CastExpr*>(walk))
+			walk = c->expr.get();
+		else break;
+	}
+	auto* rootIdent = dynamic_cast<const IdentExpr*>(walk);
+	if (throughField && rootIdent && rootIdent->symbolId >= 0) {
+		const Symbol* owner = Current().Lookup(rootIdent->name);
+		const Type* ownerType = owner ? owner->type : nullptr;
+		if (ownerType && ownerType->kind == TypeKind::Nullable) ownerType = ownerType->GetUnderlying();
+		if (owner && !owner->isMutable && ownerType && ownerType->IsUserType()) {
+			Error(assign.line, assign.column,
+				  "cannot change a field of '" + owner->name + "' from outside; it was declared with 'let' (change it through a method instead)");
+			if (assign.value) CheckExpr(assign.value);
+			return;
 		}
 	}
 
@@ -754,6 +780,64 @@ void SemanticAnalyzer::CheckAssign(AssignStatement& assign)
 		Widen(assign.value);
 }
 
+void SemanticAnalyzer::CollectNullChecks(
+	const Expression& cond,
+	std::vector<int>& whenTrue,
+	std::vector<int>& whenFalse
+)
+{
+	if (auto* unary = dynamic_cast<const UnaryExpr*>(&cond)) {
+		if (unary->op == "not" && unary->operand)
+			CollectNullChecks(*unary->operand, whenFalse, whenTrue);
+		return;
+	}
+
+	auto* binary = dynamic_cast<const BinaryExpr*>(&cond);
+	if (!binary || !binary->left || !binary->right) return;
+
+	if (binary->op == "and" || binary->op == "or") {
+		std::vector<int> leftTrue, leftFalse, rightTrue, rightFalse;
+		CollectNullChecks(*binary->left, leftTrue, leftFalse);
+		CollectNullChecks(*binary->right, rightTrue, rightFalse);
+
+		if (binary->op == "and") {
+			whenTrue.insert(whenTrue.end(), leftTrue.begin(), leftTrue.end());
+			whenTrue.insert(whenTrue.end(), rightTrue.begin(), rightTrue.end());
+		}
+		else {
+			whenFalse.insert(whenFalse.end(), leftFalse.begin(), leftFalse.end());
+			whenFalse.insert(whenFalse.end(), rightFalse.begin(), rightFalse.end());
+		}
+		return;
+	}
+
+	if (binary->op != "==" && binary->op != "!=") return;
+
+	const IdentExpr* ident = dynamic_cast<const IdentExpr*>(binary->left.get());
+	const Expression* other = binary->right.get();
+	if (!ident) {
+		ident = dynamic_cast<const IdentExpr*>(binary->right.get());
+		other = binary->left.get();
+	}
+	if (!ident || !dynamic_cast<const NullExpr*>(other)) return;
+	if (ident->symbolId < 0 || ident->isGlobal || !ident->type) return;
+	if (ident->type->kind != TypeKind::Nullable) return;
+
+	if (binary->op == "!=")
+		whenTrue.push_back(ident->symbolId);
+	else
+		whenFalse.push_back(ident->symbolId);
+}
+
+std::set<int> SemanticAnalyzer::Surviving(const std::set<int>& before) const
+{
+	std::set<int> kept;
+	for (int id : before) {
+		if (mNarrowed.count(id)) kept.insert(id);
+	}
+	return kept;
+}
+
 void SemanticAnalyzer::CheckIf(IfStatement& stmt)
 {
 	const Type* condType = CheckExpr(stmt.condition);
@@ -761,26 +845,46 @@ void SemanticAnalyzer::CheckIf(IfStatement& stmt)
 		Error(stmt.condition->line, stmt.condition->column,
 			  "an 'if' condition must be Bool, but this is " + condType->name);
 
+	std::vector<int> whenTrue, whenFalse;
+	CollectNullChecks(*stmt.condition, whenTrue, whenFalse);
+
 	auto savedAssigned = mAssigned;
+	auto savedNarrowed = mNarrowed;
 	bool savedReachable = mReachable;
 
 	bool thenReachable = false;
 	auto thenAssigned = mAssigned;
+	auto thenNarrowed = savedNarrowed;
 	if (stmt.thenBranch) {
 		mReachable = savedReachable;
+		for (int id : whenTrue) mNarrowed.insert(id);
 		CheckStatement(*stmt.thenBranch);
 		thenReachable = mReachable;
 		thenAssigned = mAssigned;
+		thenNarrowed = Surviving(savedNarrowed);
+		mNarrowed = savedNarrowed;
 	}
 
 	bool elseReachable = savedReachable;
 	auto elseAssigned = savedAssigned;
+	auto elseNarrowed = savedNarrowed;
 	if (stmt.elseBranch) {
 		mAssigned = savedAssigned;
 		mReachable = savedReachable;
+		for (int id : whenFalse) mNarrowed.insert(id);
 		CheckStatement(*stmt.elseBranch);
 		elseReachable = mReachable;
 		elseAssigned = mAssigned;
+		elseNarrowed = Surviving(savedNarrowed);
+		mNarrowed = savedNarrowed;
+	}
+
+	if (thenReachable && !elseReachable) mNarrowed = thenNarrowed;
+	else if (elseReachable && !thenReachable) mNarrowed = elseNarrowed;
+	else {
+		mNarrowed.clear();
+		for (int id : thenNarrowed)
+			if (elseNarrowed.count(id)) mNarrowed.insert(id);
 	}
 
 	if (thenReachable && elseReachable) {
@@ -798,6 +902,13 @@ void SemanticAnalyzer::CheckIf(IfStatement& stmt)
 	}
 	else {
 		mReachable = false; mAssigned = savedAssigned;
+	}
+
+	if (!thenReachable && !stmt.elseBranch) {
+		for (int id : whenFalse) mNarrowed.insert(id);
+	}
+	else if (!elseReachable && stmt.elseBranch) {
+		for (int id : whenTrue) mNarrowed.insert(id);
 	}
 }
 
@@ -909,6 +1020,7 @@ void SemanticAnalyzer::CheckReturn(ReturnStatement& stmt)
 				Error(stmt.value->line, stmt.value->column,
 					  "this function returns Void, but you wrote 'return <value>'");
 		}
+		mReachable = false;
 		return;
 	}
 
@@ -993,6 +1105,22 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 			}
 		}
 	}
+	else if (declared) {
+		if (declared->kind == TypeKind::Nullable) {
+			type = declared;
+			auto nullExpr = std::make_unique<NullExpr>(decl.line, decl.column);
+			nullExpr->type = mTypes.Null();
+			decl.init = std::move(nullExpr);
+			Coerce(decl.init, declared);
+		}
+		else {
+			type = declared;
+			if (!IsError(declared) && (declared->kind == TypeKind::Class || declared->kind == TypeKind::Function)) {
+				Error(decl.line, decl.column,
+					  "'" + decl.name + "' needs an initializer; " + declared->name + " has no default value");
+			}
+		}
+	}
 
 	if (!type) type = mTypes.Error();
 	decl.resolvedType = type;
@@ -1004,8 +1132,7 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 			  "'" + decl.name + "' is already declared in this scope (line " + std::to_string(first->line) + ")");
 	}
 	decl.symbolId = symbol.id;
-	if (decl.init)
-		mAssigned.insert(symbol.id);
+	mAssigned.insert(symbol.id);
 }
 
 const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* expected)
@@ -1047,8 +1174,23 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 		result = CheckNullCoalesce(*nc);
 	else if (auto* nam = dynamic_cast<NullAwareMemberExpr*>(&e))
 		result = CheckNullAwareMember(*nam);
+	else if (auto* sl = dynamic_cast<StructLiteralExpr*>(&e))
+		result = CheckStructLiteral(*sl);
 
 	e.type = result;
+
+	if (auto* ident = dynamic_cast<IdentExpr*>(&e)) {
+		if (!mInAssignTarget && ident->symbolId >= 0 && result->kind == TypeKind::Nullable
+			&& mNarrowed.count(ident->symbolId))
+		{
+			const Type* underlying = result->GetUnderlying();
+			auto cast = std::make_unique<CastExpr>(std::move(slot), underlying->name, e.line, e.column);
+			cast->type = underlying;
+			cast->isImplicit = true;
+			slot = std::move(cast);
+			return underlying;
+		}
+	}
 	return result;
 }
 
@@ -1191,6 +1333,22 @@ const Type* SemanticAnalyzer::CheckBinary(BinaryExpr& binary)
 	const bool logic = (binary.op == "and" || binary.op == "or");
 	if (!logic && (left->IsUserType() || right->IsUserType()))
 		return CheckUserOperator(binary, left, right);
+
+	if ((binary.op == "==" || binary.op == "!=") &&
+		(left->kind == TypeKind::Nullable || right->kind == TypeKind::Nullable) &&
+		left != mTypes.Null() && right != mTypes.Null())
+	{
+		const Type* target = (left->kind == TypeKind::Nullable) ? left : right;
+		const Type* inner = target->GetUnderlying();
+		const bool plainInner = inner == mTypes.Int() || inner == mTypes.Float() ||
+			inner == mTypes.Bool() || inner == mTypes.String();
+		const bool fits = (left == target || left == inner) && (right == target || right == inner);
+		if (plainInner && fits) {
+			Coerce(binary.left, target);
+			Coerce(binary.right, target);
+			return mTypes.Bool();
+		}
+	}
 
 	const Type* result = BinaryResult(binary.op, left, right);
 	if (!result) {
@@ -1380,6 +1538,29 @@ const Type* SemanticAnalyzer::CallByName(
 			return CheckConstructor(call, asType, argsOk);
 	}
 
+	if (name == "print" && library.empty() && call.args.size() == 1) {
+		const Type* argType = call.args[0]->type;
+		if (argType && argType->kind == TypeKind::Nullable) {
+			const Type* underlying = argType->GetUnderlying();
+			const bool printable = underlying == mTypes.Int() || underlying == mTypes.Float() ||
+				underlying == mTypes.Bool() || underlying == mTypes.String();
+
+			if (printable) {
+				std::vector<std::string> parts = { "", "" };
+				std::vector<ExpressionPointer> pieces;
+				pieces.push_back(std::move(call.args[0]));
+
+				auto text = std::make_unique<InterpolatedExpr>(std::move(parts), std::move(pieces), call.line, call.column);
+				text->converters.assign(1, nullptr);
+				text->type = mTypes.String();
+				call.args[0] = std::move(text);
+
+				std::vector<const Type*> newArgTypes = { mTypes.String() };
+				return CallByName(call, name, library, newArgTypes, true);
+			}
+		}
+	}
+
 	std::vector<const FunctionSymbol*> pool = VisibleFunctions(name, library);
 
 	if (pool.empty()) {
@@ -1450,9 +1631,9 @@ const Type* SemanticAnalyzer::CheckConstructor(CallExpr& call, const Type* type,
 	if (!argsOk) return type;
 
 	if (type->kind == TypeKind::Struct) {
-		if (call.args.size() != type->fields.size()) {
+		if (call.args.size() > type->fields.size()) {
 			Error(call.line, call.column,
-				  "'" + type->name + "' needs " + std::to_string(type->fields.size())
+				  "'" + type->name + "' needs at most " + std::to_string(type->fields.size())
 				  + " value(s), one per field, but got " + std::to_string(call.args.size()));
 			return type;
 		}
@@ -1465,6 +1646,14 @@ const Type* SemanticAnalyzer::CheckConstructor(CallExpr& call, const Type* type,
 					  "field '" + type->fields[i].name + "' of '" + type->name + "' is " + fieldType->name
 					  + ", but this value is " + argType->name + ConversionHint(argType, fieldType));
 			}
+		}
+		for (std::size_t i = call.args.size(); i < type->fields.size(); i++) {
+			auto nullExpr = std::make_unique<NullExpr>(call.line, call.column);
+			nullExpr->type = mTypes.Null();
+			auto cast = std::make_unique<CastExpr>(std::move(nullExpr), type->fields[i].type->name, call.line, call.column);
+			cast->type = type->fields[i].type;
+			cast->isImplicit = true;
+			call.args.push_back(std::move(cast));
 		}
 		return type;
 	}
@@ -1708,6 +1897,10 @@ const Type* SemanticAnalyzer::CheckArray(ArrayExpr& array, const Type* expected)
 			continue;
 		else if (type->IsNumeric() && elementType->IsNumeric())
 			elementType = mTypes.Float();
+		else if (type->kind == TypeKind::Nullable && elementType->kind == TypeKind::Nullable &&
+				 type->GetUnderlying() == elementType->GetUnderlying()) {
+			continue;
+		}
 		else {
 			Error(element->line, element->column,
 				  "array elements must all have the same type: expected " + elementType->name
@@ -1757,6 +1950,13 @@ const Type* SemanticAnalyzer::CheckMember(MemberExpr& member)
 	const Type* objectType = CheckExpr(member.object);
 	if (IsError(objectType)) return mTypes.Error();
 
+	if (objectType->kind == TypeKind::Nullable) {
+		Error(member.line, member.column,
+			  "cannot access member '" + member.name + "' on nullable type '" + objectType->name 
+			  + "'; use '?.' for null-safe access or handle null first");
+		return mTypes.Error();
+	}
+
 	if (objectType->kind == TypeKind::Array) {
 		if (member.name == "length") {
 			member.fieldIndex = -2;
@@ -1800,6 +2000,20 @@ const Type* SemanticAnalyzer::CheckCast(CastExpr& cast)
 	if (IsError(target) || IsError(source)) return mTypes.Error();
 
 	if (source == target) return target;
+	
+	if (target->kind == TypeKind::Nullable) {
+		const Type* underlying = target->GetUnderlying();
+		if (source == underlying) return target;
+		if (source == mTypes.Null()) return target;
+		if (source->kind == TypeKind::Nullable && source->GetUnderlying() == underlying) return target;
+		if (source->IsNumeric() && underlying->IsNumeric()) return target;
+	}
+	
+	if (source->kind == TypeKind::Nullable && target == source->GetUnderlying()) {
+		return target;
+	}
+
+	if (source == target) return target;
 	if (source->IsNumeric() && target->IsNumeric()) return target;
 
 	std::string message = "cannot cast " + source->name + " to " + target->name;
@@ -1825,6 +2039,27 @@ const Type* SemanticAnalyzer::CheckInterpolated(InterpolatedExpr& interp)
 		if (type == mTypes.Int() || type == mTypes.Float() ||
 			type == mTypes.Bool() || type == mTypes.String())
 			continue;
+
+		if (type->kind == TypeKind::Nullable) {
+			const Type* underlying = type->GetUnderlying();
+			if (underlying == mTypes.Int() || underlying == mTypes.Float() ||
+				underlying == mTypes.Bool() || underlying == mTypes.String())
+				continue;
+			
+			if (underlying->IsUserType()) {
+				std::vector<const FunctionSymbol*> pool = VisibleFunctions("toString", "");
+				ResolveResult result = ResolveCall(pool, { underlying });
+				if (result.status == ResolveStatus::Found && result.function->returnType == mTypes.String()) {
+					interp.converters[i] = result.function;
+					continue;
+				}
+				Expression& inner = *interp.exprs[i];
+				Error(inner.line, inner.column,
+					  "'" + type->name + "' can't go inside a string yet; write: fn toString(x: "
+					  + underlying->name + ") -> String");
+				continue;
+			}
+		}
 
 		Expression& inner = *interp.exprs[i];
 
@@ -1871,19 +2106,42 @@ const Type* SemanticAnalyzer::CheckTernary(TernaryExpr& ternary)
 
 	if (then_type == else_type) return then_type;
 
-	if (then_type == mTypes.Null()) {
+	if (then_type->kind == TypeKind::Nullable && else_type == then_type->GetUnderlying()) {
+		auto cast = std::make_unique<CastExpr>(std::move(ternary.else_expr), then_type->name, ternary.else_expr->line, ternary.else_expr->column);
+		cast->type = then_type;
+		cast->isImplicit = true;
+		ternary.else_expr = std::move(cast);
+		return then_type;
+	}
+	if (else_type->kind == TypeKind::Nullable && then_type == else_type->GetUnderlying()) {
 		auto cast = std::make_unique<CastExpr>(std::move(ternary.then_expr), else_type->name, ternary.then_expr->line, ternary.then_expr->column);
 		cast->type = else_type;
 		cast->isImplicit = true;
 		ternary.then_expr = std::move(cast);
 		return else_type;
 	}
-	if (else_type == mTypes.Null()) {
+
+	if (then_type == mTypes.Null() && else_type->kind == TypeKind::Nullable) {
+		auto cast = std::make_unique<CastExpr>(std::move(ternary.then_expr), else_type->name, ternary.then_expr->line, ternary.then_expr->column);
+		cast->type = else_type;
+		cast->isImplicit = true;
+		ternary.then_expr = std::move(cast);
+		return else_type;
+	}
+	if (else_type == mTypes.Null() && then_type->kind == TypeKind::Nullable) {
 		auto cast = std::make_unique<CastExpr>(std::move(ternary.else_expr), then_type->name, ternary.else_expr->line, ternary.else_expr->column);
 		cast->type = then_type;
 		cast->isImplicit = true;
 		ternary.else_expr = std::move(cast);
 		return then_type;
+	}
+
+	if (then_type == mTypes.Null() || else_type == mTypes.Null()) {
+		const Type* other = (then_type == mTypes.Null()) ? else_type : then_type;
+		const Type* wrapped = mTypes.NullableOf(other);
+		Coerce(ternary.then_expr, wrapped);
+		Coerce(ternary.else_expr, wrapped);
+		return wrapped;
 	}
 
 	if (then_type == mTypes.Int() && else_type == mTypes.Float()) {
@@ -1908,35 +2166,48 @@ const Type* SemanticAnalyzer::CheckNullCoalesce(NullCoalesceExpr& nc)
 	const Type* rightType = CheckExpr(nc.right, leftType);
 	if (IsError(rightType)) return mTypes.Error();
 
+	if (leftType->kind == TypeKind::Nullable && rightType == leftType->GetUnderlying()) {
+		return rightType;
+	}
+	if (leftType->kind == TypeKind::Nullable && rightType->kind == TypeKind::Nullable &&
+		leftType->GetUnderlying() == rightType->GetUnderlying()) {
+		return leftType;
+	}
+	if (leftType->kind == TypeKind::Nullable && rightType->kind == TypeKind::Nullable) {
+		Error(nc.left->line, nc.left->column,
+			  "null coalescing branches have incompatible nullable types: " + leftType->name + " and " + rightType->name);
+		return mTypes.Error();
+	}
+
+	if (rightType->kind == TypeKind::Nullable && leftType == rightType->GetUnderlying()) {
+		Coerce(nc.left, rightType);
+		return rightType;
+	}
+	if (rightType->kind == TypeKind::Nullable) {
+		Error(nc.left->line, nc.left->column,
+			  "null coalescing branches have incompatible types: " + leftType->name + " and " + rightType->name);
+		return mTypes.Error();
+	}
+
 	if (leftType == mTypes.Null()) {
-		auto cast = std::make_unique<CastExpr>(std::move(nc.left), rightType->name, nc.left->line, nc.left->column);
-		cast->type = rightType;
-		cast->isImplicit = true;
-		nc.left = std::move(cast);
 		return rightType;
 	}
 
 	if (rightType == mTypes.Null()) {
-		auto cast = std::make_unique<CastExpr>(std::move(nc.right), leftType->name, nc.right->line, nc.right->column);
-		cast->type = leftType;
-		cast->isImplicit = true;
-		nc.right = std::move(cast);
-		return leftType;
+		if (leftType->kind == TypeKind::Nullable) {
+			Coerce(nc.right, leftType);
+			return leftType;
+		}
+		const Type* wrapped = mTypes.NullableOf(leftType);
+		Coerce(nc.left, wrapped);
+		Coerce(nc.right, wrapped);
+		return wrapped;
 	}
 
 	if (leftType == rightType) return leftType;
 
 	if (Coerce(nc.right, leftType)) return leftType;
 	if (Coerce(nc.left, rightType)) return rightType;
-
-	if (leftType == mTypes.Int() && rightType == mTypes.Float()) {
-		Widen(nc.left);
-		return mTypes.Float();
-	}
-	if (leftType == mTypes.Float() && rightType == mTypes.Int()) {
-		Widen(nc.right);
-		return mTypes.Float();
-	}
 
 	Error(nc.left->line, nc.left->column,
 		  "null coalescing branches have incompatible types: " + leftType->name + " and " + rightType->name);
@@ -1948,14 +2219,23 @@ const Type* SemanticAnalyzer::CheckNullAwareMember(NullAwareMemberExpr& nam)
 	const Type* objectType = CheckExpr(nam.object);
 	if (IsError(objectType)) return mTypes.Error();
 
-	if (objectType == mTypes.Null()) {
+	bool isNullableObject = false;
+	const Type* actualObjectType = objectType;
+
+	if (objectType->kind == TypeKind::Nullable) {
+		isNullableObject = true;
+		actualObjectType = objectType->GetUnderlying();
+	}
+
+	if (actualObjectType == mTypes.Null()) {
 		return mTypes.Null();
 	}
 
-	if (objectType->kind == TypeKind::Array) {
+	(void)actualObjectType->fields.size();
+	if (actualObjectType->kind == TypeKind::Array) {
 		if (nam.name == "length") {
 			nam.fieldIndex = -2;
-			return mTypes.Int();
+			return isNullableObject ? mTypes.NullableOf(mTypes.Int()) : mTypes.Int();
 		}
 		Error(nam.line, nam.column,
 			  "arrays only have a 'length' property; '" + nam.name
@@ -1963,29 +2243,101 @@ const Type* SemanticAnalyzer::CheckNullAwareMember(NullAwareMemberExpr& nam)
 		return mTypes.Error();
 	}
 
-	if (objectType->IsUserType()) {
-		for (std::size_t i = 0; i < objectType->fields.size(); i++) {
-			const FieldInfo& field = objectType->fields[i];
+	if (actualObjectType->IsUserType()) {
+		for (std::size_t i = 0; i < actualObjectType->fields.size(); i++) {
+			const FieldInfo& field = actualObjectType->fields[i];
 			if (field.name != nam.name) continue;
 
-			if (field.isPrivate && mCurrentType != objectType) {
+			if (field.isPrivate && mCurrentType != actualObjectType) {
 				Error(nam.line, nam.column,
-					  "field '" + nam.name + "' of '" + objectType->name + "' is private");
+					  "field '" + nam.name + "' of '" + actualObjectType->name + "' is private");
 				return mTypes.Error();
 			}
 			nam.fieldIndex = static_cast<int>(i);
-			return field.type;
+			const Type* fieldType = field.type;
+			if (isNullableObject && fieldType->kind != TypeKind::Nullable) {
+				return mTypes.NullableOf(fieldType);
+			}
+			return fieldType;
 		}
 
 		std::vector<std::string> options;
-		for (const FieldInfo& field : objectType->fields) options.push_back(field.name);
+		for (const FieldInfo& field : actualObjectType->fields) options.push_back(field.name);
 		Error(nam.line, nam.column,
-			  "'" + objectType->name + "' has no field '" + nam.name + "'" + DidYouMean(nam.name, options));
+			  "'" + actualObjectType->name + "' has no field '" + nam.name + "'" + DidYouMean(nam.name, options));
 		return mTypes.Error();
 	}
 
-	Error(nam.line, nam.column, "a value of type " + objectType->name + " has no members");
+	Error(nam.line, nam.column, "a value of type " + actualObjectType->name + " has no members");
 	return mTypes.Error();
+}
+
+const Type* SemanticAnalyzer::CheckStructLiteral(StructLiteralExpr& sl)
+{
+	const Type* structType = ResolveType(sl.typeName, sl.line, sl.column, false);
+	if (IsError(structType)) return mTypes.Error();
+
+	if (!structType->IsUserType()) {
+		Error(sl.line, sl.column, "'" + sl.typeName + "' is not a struct or class");
+		return mTypes.Error();
+	}
+
+	if (structType->kind != TypeKind::Struct && structType->kind != TypeKind::Class) {
+		Error(sl.line, sl.column, "named initialization only works for structs and classes");
+		return mTypes.Error();
+	}
+
+	std::set<std::string> seenFields;
+	for (NamedFieldInit& field : sl.fields) {
+		if (!seenFields.insert(field.name).second) {
+			Error(field.line, field.column, "duplicate field '" + field.name + "' in struct initialization");
+			return mTypes.Error();
+		}
+
+		bool found = false;
+		for (std::size_t i = 0; i < structType->fields.size(); i++) {
+			const FieldInfo& structField = structType->fields[i];
+			if (structField.name == field.name) {
+				found = true;
+				const Type* fieldType = structField.type;
+				const Type* valueType = CheckExpr(field.value, fieldType);
+				if (IsError(valueType)) continue;
+
+				if (!Coerce(field.value, fieldType)) {
+					Error(field.value->line, field.value->column,
+						  "field '" + field.name + "' of '" + structType->name + "' is " + fieldType->name
+						  + ", but this value is " + valueType->name + ConversionHint(valueType, fieldType));
+				}
+				break;
+			}
+		}
+		if (!found) {
+			std::vector<std::string> options;
+			for (const FieldInfo& f : structType->fields) options.push_back(f.name);
+			Error(field.line, field.column,
+				  "'" + structType->name + "' has no field '" + field.name + "'" + DidYouMean(field.name, options));
+			return mTypes.Error();
+		}
+	}
+
+	for (const FieldInfo& field : structType->fields) {
+		bool provided = false;
+		for (const NamedFieldInit& f : sl.fields) {
+			if (f.name == field.name) {
+				provided = true;
+				break;
+			}
+		}
+		if (!provided && field.type->kind != TypeKind::Nullable) {
+			if (structType->kind == TypeKind::Class) {
+				Error(sl.line, sl.column,
+					  "missing required field '" + field.name + "' in struct initialization");
+				return mTypes.Error();
+			}
+		}
+	}
+
+	return structType;
 }
 
 bool SemanticAnalyzer::Coerce(ExpressionPointer& slot, const Type* wanted)
@@ -1993,7 +2345,34 @@ bool SemanticAnalyzer::Coerce(ExpressionPointer& slot, const Type* wanted)
 	const Type* have = slot->type;
 	if (have == wanted) return true;
 
+	auto implicitCast = [&](const Type* target) {
+		const int line = slot->line;
+		const int column = slot->column;
+		auto cast = std::make_unique<CastExpr>(std::move(slot), target->name, line, column);
+		cast->type = target;
+		cast->isImplicit = true;
+		slot = std::move(cast);
+	};
+
+	if (wanted->kind == TypeKind::Nullable) {
+		const Type* underlying = wanted->GetUnderlying();
+
+		if (have == mTypes.Null() || have == underlying) {
+			implicitCast(wanted);
+			return true;
+		}
+		if (have == mTypes.Int() && underlying == mTypes.Float()) {
+			Widen(slot);
+			implicitCast(wanted);
+			return true;
+		}
+		return false;
+	}
+
 	if (have == mTypes.Null()) {
+		return false;
+	}
+	if (have->kind == TypeKind::Nullable) {
 		return false;
 	}
 

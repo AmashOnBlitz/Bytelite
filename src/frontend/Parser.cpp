@@ -5,7 +5,7 @@ namespace {
 	struct ParseFailure {};
 	const int MAX_DEPTH = 100;
 	const std::vector<std::vector<TokenType>> LEVELS = {
-	{ TokenType::QuestionQuestion },  // null coalescing (lowest precedence)
+	{ TokenType::QuestionQuestion },
 	{ TokenType::KwOr },
 	{ TokenType::KwAnd },
 	{ TokenType::EqualEqual, 
@@ -270,9 +270,24 @@ ExpressionPointer Parser::Primary() {
 	case TokenType::KwSelf:
 		Advance();
 		return std::make_unique<IdentExpr>("self", t.line, t.column);
-	case TokenType::Identifier:
-		Advance();
-		return std::make_unique<IdentExpr>(std::string(t.lexeme), t.line, t.column);
+	case TokenType::Identifier: {
+		std::string name = std::string(Advance().lexeme);
+		if (Check(TokenType::LBrace)) {
+			Advance();
+			std::vector<NamedFieldInit> fields;
+			if (!Check(TokenType::RBrace)) {
+				do {
+					const Token fieldName = Expect(TokenType::Identifier, "expected field name");
+					Expect(TokenType::Colon, "expected ':' after field name");
+					ExpressionPointer value = Expression();
+					fields.push_back({ std::string(fieldName.lexeme), std::move(value), fieldName.line, fieldName.column });
+				} while (MatchAny({ TokenType::Comma }));
+			}
+			Expect(TokenType::RBrace, "expected '}' after struct fields");
+			return std::make_unique<StructLiteralExpr>(name, std::move(fields), t.line, t.column);
+		}
+		return std::make_unique<IdentExpr>(name, t.line, t.column);
+	}
 	case TokenType::LParen: {
 		Advance();
 		if (++mDepth > MAX_DEPTH) Fail(t, "expression is nested too deeply");
@@ -738,6 +753,10 @@ std::string Parser::ParseType(bool allowVoid)
 		Expect(TokenType::RBracket, "expected ']' in array type");
 		base += "[]";
 	}
+
+	if (MatchAny({ TokenType::QuestionMark })) {
+		base += "?";
+	}
 	return base;
 }
 
@@ -881,7 +900,7 @@ bool Parser::IsGenericCallAhead() const
 
 StatementPointer Parser::ParseTypeDecl()
 {
-	const Token kw = Advance();                                   // struct | class
+	const Token kw = Advance();
 	const bool isClass = (kw.type == TokenType::KwClass);
 	const Token name = Expect(TokenType::Identifier, "expected a type name");
 	Expect(TokenType::LBrace, "expected '{' after type name");

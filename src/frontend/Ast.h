@@ -478,6 +478,27 @@ public:
 	}
 };
 
+struct NamedFieldInit {
+	std::string name;
+	ExpressionPointer value;
+	int line = 0;
+	int column = 0;
+};
+
+class StructLiteralExpr : public Expression {
+public:
+	std::string typeName;
+	std::vector<NamedFieldInit> fields;
+	StructLiteralExpr(std::string t, std::vector<NamedFieldInit> f, int l, int c)
+		: Expression(l, c), typeName(std::move(t)), fields(std::move(f)) {
+	}
+	OVERRIDE__TO_STRING__FUNCTION{
+		std::string s = "(struct " + typeName;
+		for (const auto& f : fields) s += " " + f.name + ":" + f.value->ToString();
+		return s + ")";
+	}
+};
+
 class CallExpr : public Expression {
 public:
 	ExpressionPointer callee;

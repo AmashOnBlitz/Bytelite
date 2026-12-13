@@ -66,6 +66,12 @@ private:
 	void CheckBlock(BlockStatement& block);
 	void CheckAssign(AssignStatement& assign);
 	void CheckIf(IfStatement& stmt);
+	void CollectNullChecks(
+		const Expression& cond,
+		std::vector<int>& whenTrue,
+		std::vector<int>& whenFalse
+	);
+	std::set<int> Surviving(const std::set<int>& before) const;
 	void CheckWhile(WhileStatement& stmt);
 	void CheckFor(ForStatement& stmt);
 	void CheckForRange(ForRange& stmt);
@@ -116,6 +122,7 @@ private:
 	const Type* CheckTernary(TernaryExpr& ternary);
 	const Type* CheckNullCoalesce(class NullCoalesceExpr& nc);
 	const Type* CheckNullAwareMember(class NullAwareMemberExpr& nam);
+	const Type* CheckStructLiteral(class StructLiteralExpr& sl);
 
 	const Type* BinaryResult(
 		const std::string& op,
@@ -152,5 +159,6 @@ private:
 	std::set<int> mAssigned;
 	bool mReachable = true;
 	bool mInAssignTarget = false;
+	std::set<int> mNarrowed;
 };
 #endif

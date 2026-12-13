@@ -54,6 +54,21 @@ const Type* TypeTable::FunctionOf(
 	return created;
 }
 
+const Type* TypeTable::NullableOf(const Type* element)
+{
+	if (!element) return nullptr;
+	if (element->kind == TypeKind::Null) return element;
+	if (element->kind == TypeKind::Nullable) return element;
+
+	std::string name = element->name + "?";
+	auto found = mByName.find(name);
+	if (found != mByName.end()) return found->second;
+
+	Type* created = Make(TypeKind::Nullable, name);
+	created->element = element;
+	return created;
+}
+
 const Type* TypeTable::DeclareUser(const std::string& name, bool isClass)
 {
 	if (mByName.contains(name))
@@ -76,6 +91,14 @@ const Type* TypeTable::Find(const std::string& name)
 		if (!element) return nullptr;
 
 		return ArrayOf(element);
+	}
+
+	if (name.size() >= 1 && name.back() == '?')
+	{
+		std::string elementName = name.substr(0, name.size() - 1);
+		const Type* element = Find(elementName);
+		if (!element) return nullptr;
+		return NullableOf(element);
 	}
 
 	auto found = mByName.find(name);

@@ -1,0 +1,17 @@
+var total: Int;
+var label: String;
+
+fn main() -> Void {
+    var something: Int;
+    var ratio: Float;
+    var flag: Bool;
+    var name: String;
+    var maybe: Int?;
+    print(something);
+    print(ratio);
+    print(flag);
+    print(name);
+    print(total);
+    print(label);
+    if (maybe == null) { print("null"); }
+}

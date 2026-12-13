@@ -70,34 +70,37 @@ namespace bytelite::prelude {
         return s.substr(start, end - start);
     }
 
-    inline long long parseInt(const std::string& s) {
-        long long value = 0;
-        bool negative = false;
-        bool foundDigit = false;
+	inline long long parseInt(const std::string& s) {
+		long long value = 0;
+		bool negative = false;
+		bool foundDigit = false;
 
-        for (char c : s) {
-            if (c == '-' && !foundDigit && value == 0) {
-                negative = true;
-                continue;
-            }
+		for (char c : s) {
+			if (c == '-' && !foundDigit && value == 0) {
+				negative = true;
+				continue;
+			}
 
-            if (c >= '0' && c <= '9') {
-                foundDigit = true;
-                int digit = c - '0';
-                if (value > (LLONG_MAX - digit) / 10) {
-                    return 0;
-                }
+			if (c >= '0' && c <= '9') {
+				foundDigit = true;
+				int digit = c - '0';
+				if (value > (LLONG_MAX - digit) / 10) {
+					return 0;
+				}
 
-                value = value * 10 + digit;
-            }
-        }
+				value = value * 10 + digit;
+			}
+			else if (foundDigit) {
+				break;
+			}
+		}
 
-        if (!foundDigit) {
-            return 0;
-        }
+		if (!foundDigit) {
+			return 0;
+		}
 
-        return negative ? -value : value;
-    }
+		return negative ? -value : value;
+	}
 
     inline double parseFloat(const std::string& s) {
         std::string extracted;

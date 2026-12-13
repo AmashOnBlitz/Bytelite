@@ -1,0 +1,75 @@
+fn main() -> Int {
+    // Test nullable variable declaration and default initialization
+    var age: Int? = null;
+    var name: String? = null;
+    
+    // Test non-nullable defaults
+    var x: Int = 0; // explicit init
+    var y: String = ""; // explicit init
+    
+    // Test nullable with value
+    var score: Int? = 100;
+    var message: String? = "hello";
+    
+    // Test null coalescing
+    var a: Int? = null;
+    var b = a ?? 42;
+    if (b != 42) { return 1; }
+    
+    var c: Int? = 100;
+    var d = c ?? 42;
+    if (d != 100) { return 2; }
+    
+    // Test ternary with nullable
+    var e = true ? 1 : null;
+    // e should be Int?
+    
+    var f = false ? null : 2;
+    // f should be Int?
+    
+    // Test null-aware member access
+    struct Point { var x: Int; var y: Int; }
+    var p: Point? = Point(10, 20);
+    var px = p?.x;
+    if (px != 10) { return 3; }
+    
+    var nullP: Point? = null;
+    var nullPx = nullP?.x;
+    // nullPx should be Int? with value null
+    
+    // Test explicit null
+    var g: Int? = null;
+    if (g == null) {
+        g = 5;
+    }
+    if (g != 5) { return 4; }
+    
+    // Test array with nullable elements
+    var arr: Int?[] = [1, null, 3];
+    if (arr.length() != 3) { return 5; }
+    
+    // Test nullable struct field
+    struct Player {
+        var name: String?;
+        var score: Int;
+    }
+    var player = Player { score: 100 };
+    // name should default to null
+    
+    // Test nullable function return
+    var result = getValue(true);
+    if (result != 42) { return 6; }
+    
+    var result2 = getValue(false);
+    if (result2 != null) { return 7; }
+    
+    print("ALL TESTS PASSED");
+    return 0;
+}
+
+fn getValue(cond: Bool) -> Int? {
+    if (cond) {
+        return 42;
+    }
+    return null;
+}

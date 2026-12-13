@@ -6,6 +6,13 @@ namespace {
 	{
 		if (arg == param) return 0;
 		if (arg->kind == TypeKind::Int && param->kind == TypeKind::Float) return 1;
+
+		if (param->kind == TypeKind::Nullable) {
+			const Type* underlying = param->GetUnderlying();
+			if (arg->kind == TypeKind::Null) return 1;
+			if (arg == underlying) return 1;
+			if (arg->kind == TypeKind::Int && underlying->kind == TypeKind::Float) return 2;
+		}
 		return -1;
 	}
 }

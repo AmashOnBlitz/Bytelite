@@ -1,0 +1,18 @@
+fn describe(x: Int?) -> Void {
+    if (x == null) {
+        print("none");
+        return;
+    }
+    var y: Int = x;
+    print(y);
+}
+
+fn main() -> Void {
+    var x: Int? = 5;
+    if (x != null) {
+        var y: Int = x;
+        print(y);
+    }
+    describe(8);
+    describe(null);
+}

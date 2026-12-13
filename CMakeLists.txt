@@ -764,6 +764,16 @@ bytelite_build_run_test(br_null_basic
     "NULL BASIC TESTS PASSED\n"
 )
 
+bytelite_build_run_test(br_nullable_basic
+    "src/tests/build_run/nullable_basic.byt" 0
+    "ALL TESTS PASSED\n"
+)
+
+bytelite_build_run_test(br_named_struct_init
+    "src/tests/build_run/named_struct_init.byt" 0
+    "NAMED STRUCT INIT TESTS PASSED\n"
+)
+
 add_test(NAME installed_compiler_runs
     COMMAND ${CMAKE_COMMAND}
         -DINSTALLED_CLI=$<TARGET_FILE:${BYTELET_CLI_NAME}>

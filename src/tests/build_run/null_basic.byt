@@ -37,6 +37,22 @@ fn main() -> Int {
     let z = 0;
     if (z == null) { return 10; }
     
+    // Struct with partial init (new feature)
+    struct Point { var x: Int; var y: Int; var z: Int; }
+    var p1 = Point(1, 2);       // z defaults to null -> 0
+    if (p1.x != 1 || p1.y != 2 || p1.z != 0) { return 11; }
+    
+    var p2 = Point(5);          // y, z default to null -> 0
+    if (p2.x != 5 || p2.y != 0 || p2.z != 0) { return 12; }
+    
+    var p3 = Point();           // all default to null -> 0
+    if (p3.x != 0 || p3.y != 0 || p3.z != 0) { return 13; }
+    
+    // With explicit types
+    struct TypedPoint { var x: Int; var y: Float; var z: Bool; }
+    var tp1 = TypedPoint(1);    // y=0.0, z=false
+    if (tp1.x != 1 || tp1.y != 0.0 || tp1.z != false) { return 14; }
+    
     print("NULL BASIC TESTS PASSED");
     return 0;
 }

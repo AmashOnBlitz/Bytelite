@@ -27,3 +27,11 @@ const Symbol* Scope::Lookup(const std::string& name) const
         return symbol;
     return mParent ? mParent->Lookup(name) : nullptr;
 }
+
+Symbol* Scope::Lookup(const std::string& name)
+{
+    auto it = mSymbols.find(name);
+    if (it != mSymbols.end())
+        return &it->second;
+    return mParent ? mParent->Lookup(name) : nullptr;
+}

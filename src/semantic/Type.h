@@ -15,7 +15,8 @@ enum class TypeKind {
 	Struct,
 	Class,
 	Function,
-	Null
+	Null,
+	Nullable
 };
 
 class Type;
@@ -47,6 +48,14 @@ public:
 	bool IsUserType() const 
 	{
 		return kind == TypeKind::Struct || kind == TypeKind::Class; 
+	}
+	bool IsNullable() const
+	{
+		return kind == TypeKind::Nullable;
+	}
+	const Type* GetUnderlying() const
+	{
+		return element;
 	}
 };
 

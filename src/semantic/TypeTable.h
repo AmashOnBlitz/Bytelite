@@ -42,6 +42,7 @@ public:
 		const std::vector<const Type*>& params,
 		const Type* returnType
 	);
+	const Type* NullableOf(const Type* element);
 
 	const Type* DeclareUser(const std::string& name, bool isClass);
 	const Type* Find(const std::string& name);

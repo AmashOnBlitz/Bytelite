@@ -54,6 +54,7 @@ private:
 	);
 	llvm::Constant* StringConstant(const std::string& text);
 	llvm::Value* ZeroValue(const Type* type, int line, int column);
+	llvm::Value* WrapNullable(const Type* nullableType, llvm::Value* value, int line, int column);
 	void StoreLine(int line);
 	void SetLoc(int line, int column);
 	llvm::FunctionCallee PanicFunction();
@@ -88,6 +89,7 @@ private:
 	llvm::Value* EmitTernary(const TernaryExpr& ternary);
 	llvm::Value* EmitNullCoalesce(const NullCoalesceExpr& nc);
 	llvm::Value* EmitNullAwareMember(const NullAwareMemberExpr& nam);
+	llvm::Value* EmitStructLiteral(const StructLiteralExpr& sl);
 	llvm::Value* EmitText(const Expression& expr, const FunctionSymbol* converter);
 	llvm::Value* EmitStringOp(const std::string& op, llvm::Value* left, llvm::Value* right);
 	llvm::Value* EmitArray(const ArrayExpr& array);
@@ -151,6 +153,7 @@ private:
 	std::map<int, llvm::GlobalVariable*> mGlobals;
 	std::map<std::string, llvm::Constant*> mStrings;
 	std::map<const Type*, llvm::StructType*> mStructs;
+	std::map<const Type*, std::vector<unsigned>> mStructFieldIndexMap;
 	std::vector<LoopTargets> mLoops;
 };
 #endif // !CODEGEN_H

@@ -28,6 +28,7 @@ public:
 	bool Declare(const Symbol& symbol);
 
 	const Symbol* Lookup(const std::string& name) const;
+	Symbol* Lookup(const std::string& name);
 	const Symbol* LookupLocal(const std::string& name) const;
 	Scope* Parent() const { return mParent; }
 	std::vector<std::string> Names() const;
