@@ -16,6 +16,7 @@ Download from the [v1.1.0 release](https://github.com/AmashOnBlitz/Bytelite/rele
 
 | Platform | File |
 |---|---|
+| Windows (Microsoft Store, recommended) | [Get it on the Microsoft Store](https://apps.microsoft.com/detail/9p7h92lsm99l?hl=en-US&gl=US) |
 | Windows (x64) | [Bytelite-1.1.0-Windows-setup.exe](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.0/Bytelite-1.1.0-Windows-setup.exe) |
 | macOS (Apple Silicon) | [Bytelite-1.1.0-macos-arm64.pkg](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.0/Bytelite-1.1.0-macos-arm64.pkg) |
 | Linux | Coming soon |
