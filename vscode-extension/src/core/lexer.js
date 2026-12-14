@@ -10,7 +10,7 @@
 const KEYWORDS = new Set([
   'let', 'var', 'fn', 'if', 'else', 'for', 'while', 'in', 'break', 'continue', 'return', 'import',
   'Int', 'Float', 'Bool', 'String', 'Void', 'true', 'false', 'and', 'or', 'not',
-  'native', 'as', 'struct', 'class', 'self', 'operator', 'private',
+  'native', 'as', 'struct', 'class', 'self', 'operator', 'private', 'null',
 ]);
 
 const TYPE_KEYWORDS = new Set(['Int', 'Float', 'Bool', 'String', 'Void']);
@@ -123,8 +123,14 @@ function tokenize(text) {
       case '-': i += nxt === '-' || nxt === '=' || nxt === '>' ? 2 : 1; push(text.slice(start, i), start, i); continue;
       case '*': case '/': case '=': case '<': case '>':
         i += nxt === '=' ? 2 : 1; push(text.slice(start, i), start, i); continue;
-      case '%': case '(': case ')': case '[': case ']': case ',': case ':': case '?': case ';':
+      case '%': case '(': case ')': case '[': case ']': case ',': case ':': case ';':
         i++; push(c, start, i); continue;
+      case '?':
+        // Like the compiler's lexer: peek at the character after '?'. '?.' is a single
+        // token, '??' is a single token, anything else is the lone ternary '?'.
+        if (nxt === '.') { i += 2; push('?.', start, i); continue; }
+        if (nxt === '?') { i += 2; push('??', start, i); continue; }
+        i++; push('?', start, i); continue;
       case '!':
         if (nxt === '=') { i += 2; push('!=', start, i); }
         else { i++; push('error', start, i); err(start, i, "unexpected '!' (use 'not' for logical negation)"); }

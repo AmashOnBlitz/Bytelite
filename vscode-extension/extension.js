@@ -12,14 +12,12 @@ async function activate(ctx) {
   const state = require('./src/state');
   state.track(ctx);
 
-  // language features
-  require('./src/features/completion').register(ctx, service);
-  require('./src/features/hover').register(ctx, service);
-  require('./src/features/signature').register(ctx, service);
-  require('./src/features/navigation').register(ctx, service);
-  require('./src/features/symbols').register(ctx, service);
-  require('./src/features/codeactions').register(ctx, service);
-  require('./src/features/formatting').register(ctx, service);
+  // language features. Each one is registered on its own so a failure in one can never stop the
+  // rest of the extension (and is reported in the ByteLite output channel instead of vanishing).
+  for (const name of ['completion', 'hover', 'signature', 'navigation', 'symbols', 'codeactions', 'formatting', 'smartedit']) {
+    try { require('./src/features/' + name).register(ctx, service); }
+    catch (err) { output.appendLine(`Could not start "${name}": ${err && err.stack ? err.stack : err}`); }
+  }
   const { lenses } = require('./src/features/lenses').register(ctx, service);
 
   // diagnostics

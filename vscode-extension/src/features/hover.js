@@ -3,6 +3,7 @@ const vscode = require('vscode');
 const { KEYWORDS, TYPES, OPERATORS } = require('../core/docs');
 const { LIBRARIES, ARRAY_METHODS } = require('../core/stdlib');
 const { describeSymbol } = require('./describe');
+const { isNullable, unwrapNullable } = require('../core/symbols');
 
 class HoverProvider {
   constructor(service) { this.service = service; }
@@ -37,7 +38,19 @@ class HoverProvider {
     const hit = svc.symbolAt(an, offset);
     if (hit) {
       const cands = hit.cands && hit.cands.length > 1 ? hit.cands : undefined;
-      return new vscode.Hover(describeSymbol(hit.sym, { cands }), svc.range(an, hit.start, hit.end));
+      // If the variable is narrowed inside a null-checked branch, mention the narrowed type.
+      const sym = hit.sym;
+      if (sym && sym.isLocal && an.narrowed && an.narrowed.has(sym)) {
+        const narrowed = an.narrowed.get(sym);
+        const declared = sym.type || '?';
+        if (narrowed && narrowed !== declared) {
+          const md = new vscode.MarkdownString();
+          md.appendCodeblock(`(narrowed) ${sym.mutable ? 'var' : 'let'} ${sym.name}: ${narrowed}`, 'bytelite');
+          md.appendMarkdown(`Inside this branch \`${sym.name}\` is treated as \`${narrowed}\` (declared as \`${declared}\`).`);
+          return new vscode.Hover(md, svc.range(an, hit.start, hit.end));
+        }
+      }
+      return new vscode.Hover(describeSymbol(sym, { cands }), svc.range(an, hit.start, hit.end));
     }
 
     // keywords, built-in types, operators

@@ -2,7 +2,7 @@
   "name": "bytelite",
   "displayName": "ByteLite",
   "description": "Full language support for ByteLite (.byt): vibrant highlighting, IntelliSense, diagnostics, formatting, build & run.",
-  "version": "1.3.0",
+  "version": "1.5.2",
   "publisher": "AmashShafiJami",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -726,6 +726,16 @@
           "maximum": 5,
           "description": "Maximum consecutive blank lines kept by the formatter."
         },
+        "bytelite.format.onType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Reformat the current line as soon as you type `;` or `}`. Fixes spacing like `var pi:Int;` -> `var pi: Int;` and snaps misindented lines forward to the right depth."
+        },
+        "bytelite.editor.smartIndentClick": {
+          "type": "boolean",
+          "default": true,
+          "description": "When you click in the leading whitespace of an indented line, place the caret at the first non-whitespace character instead of where you clicked."
+        },
         "bytelite.palette": {
           "type": "string",
           "enum": [
@@ -854,7 +864,8 @@
     "configurationDefaults": {
       "[bytelite]": {
         "editor.fontSize": 15,
-        "editor.lineHeight": 1.6
+        "editor.lineHeight": 1.6,
+        "editor.formatOnType": true
       }
     }
   },
@@ -862,8 +873,8 @@
     "themes": "node scripts/gen-themes.js",
     "test": "node test/run_all.js",
     "package": "npm run build",
-    "build": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository --out ./bytelite-1.3.0.vsix",
-    "install-ext": "code --install-extension dist/bytelite-1.3.0.vsix --force"
+    "build": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository --out ./bytelite-1.5.2.vsix",
+    "install-ext": "code --install-extension bytelite-1.5.2.vsix --force"
   },
   "repository": {
     "type": "git",

@@ -206,6 +206,55 @@
       "${1:cond} ? ${2:a} : ${3:b}"
     ]
   },
+  "Nullable type": {
+    "prefix": "nullable",
+    "description": "Declare a nullable variable",
+    "body": [
+      "var ${1:name}: ${2:Int}? = ${3:null};"
+    ]
+  },
+  "Null coalesce": {
+    "prefix": [
+      "coalesce",
+      "nll"
+    ],
+    "description": "a ?? b — fall back when null",
+    "body": [
+      "${1:value} ?? ${2:fallback}"
+    ]
+  },
+  "Safe member": {
+    "prefix": [
+      "safe",
+      "dotq"
+    ],
+    "description": "a?.b — null-safe member access",
+    "body": [
+      "${1:obj}?.${2:field}"
+    ]
+  },
+  "Null check": {
+    "prefix": [
+      "ncheck",
+      "notnull"
+    ],
+    "description": "if (x != null) ... — narrows a nullable",
+    "body": [
+      "if (${1:x} != null) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Named init": {
+    "prefix": [
+      "init",
+      "named"
+    ],
+    "description": "Name { field: value, ... } — named struct/class initializer",
+    "body": [
+      "${1:Name} { ${2:field}: ${3:value} }"
+    ]
+  },
   "Ask integer": {
     "prefix": "askint",
     "description": "Read an Int",

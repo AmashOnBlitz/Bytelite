@@ -5,6 +5,12 @@ const { LIBRARIES, PRIMITIVES, formatSig } = require('./stdlib');
 const isArrayType = (t) => !!t && t.endsWith('[]');
 const elemType = (t) => t.slice(0, -2);
 const isNumeric = (t) => t === 'Int' || t === 'Float';
+/** Is `t` a nullable wrapper (`T?`)? Arrays themselves are never null in ByteLite. */
+const isNullable = (t) => !!t && t.endsWith('?') && !isArrayType(t);
+/** Strip the trailing `?` from a nullable type, returning the underlying `T`. */
+const unwrapNullable = (t) => (isNullable(t) ? t.slice(0, -1) : t);
+/** Wrap any type in a nullable (`T?`); idempotent on already-nullable types. */
+const wrapNullable = (t) => (t == null ? t : isNullable(t) ? t : t + '?');
 
 function editDistance(a, b) {
   const m = a.length, n = b.length;
@@ -155,6 +161,7 @@ function librarySymbols(name) {
 }
 
 module.exports = {
-  isArrayType, elemType, isNumeric, editDistance, closest, didYouMean, docFor, makeFnSym, sigKey, signatureOf, sigText,
+  isArrayType, elemType, isNumeric, isNullable, unwrapNullable, wrapNullable,
+  editDistance, closest, didYouMean, docFor, makeFnSym, sigKey, signatureOf, sigText,
   collectDecls, librarySymbols, PRIMITIVES, formatSig,
 };

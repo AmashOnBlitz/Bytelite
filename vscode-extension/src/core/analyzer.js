@@ -9,7 +9,7 @@ const { parse } = require('./parser');
 const S = require('./symbols');
 const { LIBRARIES, LIBRARY_NAMES, ARRAY_METHODS, PRIMITIVES } = require('./stdlib');
 
-const { isArrayType, elemType, isNumeric, didYouMean, closest, collectDecls, librarySymbols, signatureOf } = S;
+const { isArrayType, elemType, isNumeric, isNullable, unwrapNullable, wrapNullable, didYouMean, closest, collectDecls, librarySymbols, signatureOf } = S;
 
 const ERR = 'error', WARN = 'warning', HINT = 'hint';
 
@@ -133,6 +133,10 @@ class Analyzer {
     this.fn = null; this.owner = null; this.loopDepth = 0; this.scope = null;
     this.da = { set: new Set(), dead: false };
     this.nextId = 1;
+    // Map<variableSym, narrowedType> — populated when entering `if (x != null) { ... }`.
+    // Exposed on `an` so typing.js / hover.js / completion.js can read the narrowed type.
+    this.narrowed = new Map();
+    this.an.narrowed = this.narrowed;
   }
 
   diag(start, end, severity, message, code, data, tags) {
@@ -154,6 +158,12 @@ class Analyzer {
       if (/expected ';'/.test(e.message)) code = 'missing-semicolon';
       else if (/declaration is not allowed here/.test(e.message)) code = 'decl-needs-braces';
       this.err(e.start, e.end, e.message, code);
+    }
+    // Build the set of line numbers that already have a parse/lex error, so the analyzer can
+    // suppress cascading diagnostics (like `nullable-call` after a misparsed `Int?[]`) on those lines.
+    this.parseErrorLines = new Set();
+    for (const e of [...parsed.lexErrors, ...parsed.parseErrors]) {
+      this.parseErrorLines.add(an.lineMap.position(e.start).line);
     }
 
     const decls = collectDecls(parsed, this.file);
@@ -238,7 +248,9 @@ class Analyzer {
 
   knownType(name) {
     if (!name) return true;
-    const base = name.replace(/\[\]/g, '');
+    // Strip the nullable `?` and any array `[]` suffixes to find the base type.
+    const base = name.replace(/\?$/, '').replace(/\[\]/g, '');
+    if (base === 'Null') return true;
     return PRIMITIVES.includes(base) || base === 'Void' || this.env.types.has(base);
   }
 
@@ -360,16 +372,42 @@ class Analyzer {
       if (!sym.type) sym.type = t && t !== 'Void' ? t : null;
       sym.inferred = !node.type;
     }
+    // `let x = null` at top level is also rejected — must use `var`.
+    if (t === 'Null' && !node.isVar && !declared) {
+      this.err(node.nameStart, node.nameEnd, `cannot initialize immutable variable '${node.name}' with null; use 'var' instead`, 'null-immutable', { name: node.name, declStart: node.start });
+    }
     this.checkInit(node, declared, t);
   }
 
   walkTypeDecl(node) {
     const t = this.env.types.get(node.name);
+    // A class without `fn init(...)` cannot be constructed.
+    if (node.isClass && !node.incomplete) {
+      const hasInit = node.methods.some((m) => m.name === 'init');
+      if (!hasInit) {
+        this.err(node.nameStart, node.nameEnd, `class '${node.name}' must declare 'fn init(...)'`, 'class-no-init', { name: node.name, classStart: node.start });
+      }
+    }
     for (const f of node.fields) {
+      if (f.init && !node.isClass) {
+        // Struct fields cannot have an initial value: the compiler ignores it and the field silently
+        // stays at its type's zero value (0, 0.0, false, "", null). Flag it instead of letting it lie.
+        this.owner = null; this.fn = null;
+        this.expr(f.init, f.type ? f.type.name : null);   // still walk it so names inside stay resolved
+        const zero = { Int: '0', Float: '0.0', Bool: 'false', String: '""' }[f.type && f.type.name] || (f.type && f.type.nullable ? 'null' : 'its zero value');
+        this.err(f.eqStart != null ? f.eqStart : f.init.start, f.init.end,
+          `struct fields cannot have an initial value: '${f.name}' of '${node.name}' would still start as ${zero}, not this value; remove '= ...' and set it when you create the struct`,
+          'struct-field-init', { name: f.name, struct: node.name, removeFrom: f.typeEnd, removeTo: f.init.end });
+        continue;
+      }
       if (f.init) {
         const declared = f.type ? f.type.name : null;
         this.owner = null; this.fn = null;
         const it = this.expr(f.init, declared);
+        // `let f = null` on a struct/class field is the same rule as locals.
+        if (it === 'Null' && !f.isVar && !declared) {
+          this.err(f.nameStart, f.nameEnd, `cannot initialize immutable field '${f.name}' with null; use 'var' instead`, 'null-immutable', { name: f.name, declStart: f.start });
+        }
         if (declared && it && it !== 'Void' && this.knownType(declared) && !this.coercible(it, declared)) {
           this.err(f.init.start, f.init.end, `field '${f.name}' of '${node.name}' is ${declared}, but its default value is ${it}${this.hint(it, declared)}`, 'type-mismatch');
         }
@@ -450,11 +488,22 @@ class Analyzer {
       case 'VarDecl': this.varDecl(s); break;
       case 'If': {
         this.cond(s.cond, 'if');
+        // Null narrowing: `if (x != null) { ... }` makes `x` a plain `T` inside the then-branch.
+        // `if (x == null) { ... } return ...;` narrows the rest of the function (early-exit form).
+        const savedNarrowed = new Map(this.narrowed);
+        this.applyNullNarrowing(s.cond, /*truthy*/true);
         const before = this.cloneDA();
         this.scopedBody(s.then);
+        // Restore the narrowed map for the else branch.
+        this.narrowed = savedNarrowed;
         const afterThen = this.da;
         this.da = before;
-        if (s.else) this.scopedBody(s.else);
+        if (s.else) {
+          // In the else branch, `x != null` was false → `x` is narrowed to Null (or stays T?).
+          this.applyNullNarrowing(s.cond, /*truthy*/false);
+          this.scopedBody(s.else);
+          this.narrowed = savedNarrowed;
+        }
         this.da = this.mergeDA(afterThen, this.da);
         break;
       }
@@ -511,27 +560,95 @@ class Analyzer {
     }
   }
 
+  /** Walk a condition expression and populate `this.narrowed` based on its truth value.
+   *  - `x != null` (truthy) → `x : T`
+   *  - `x == null` (truthy) → `x : Null`
+   *  - `not (x == null)` → `x : T`
+   *  - `x != null and y != null` → both `x : T` and `y : T`
+   *  - `x != null or y != null` → no narrowing (either could be null)
+   */
+  applyNullNarrowing(cond, truthy) {
+    if (!cond) return;
+    const narrow = (e, type) => {
+      if (e && e.kind === 'Ident') {
+        const v = this.lookupVar(e.name);
+        if (v && v.type && isNullable(v.type)) this.narrowed.set(v, type);
+      }
+    };
+    if (cond.kind === 'Paren') return this.applyNullNarrowing(cond.expr, truthy);
+    if (cond.kind === 'Unary' && cond.op === 'not') return this.applyNullNarrowing(cond.operand, !truthy);
+    if (cond.kind === 'Binary') {
+      if (truthy && (cond.op === 'and')) {
+        // Both sides must be true.
+        this.applyNullNarrowing(cond.left, true);
+        this.applyNullNarrowing(cond.right, true);
+        return;
+      }
+      if (!truthy && (cond.op === 'or')) {
+        // Both sides must be false.
+        this.applyNullNarrowing(cond.left, false);
+        this.applyNullNarrowing(cond.right, false);
+        return;
+      }
+      // truthy && (or), falsy && (and), falsy && (or) — can't narrow.
+      if (cond.op === '==' || cond.op === '!=') {
+        const l = cond.left, r = cond.right;
+        // Identify which side is the nullable identifier and which is null.
+        const lIsIdent = l && l.kind === 'Ident';
+        const rIsIdent = r && r.kind === 'Ident';
+        const lIsNull = l && l.kind === 'Null';
+        const rIsNull = r && r.kind === 'Null';
+        if (lIsIdent && rIsNull) {
+          // `x == null` truthy → x is Null; `x != null` truthy → x is T.
+          const t = (cond.op === '==') === truthy ? 'Null' : unwrapNullable(this.lookupVar(l.name)?.type || '');
+          narrow(l, t === '' ? null : t);
+        } else if (rIsIdent && lIsNull) {
+          const t = (cond.op === '==') === truthy ? 'Null' : unwrapNullable(this.lookupVar(r.name)?.type || '');
+          narrow(r, t === '' ? null : t);
+        }
+      }
+    }
+  }
+
   varDecl(s) {
     if (s.incomplete && !s.name) return;
     this.checkTypeRef(s.type);
     const declared = s.type ? s.type.name : null;
     let t = null;
     if (s.init) t = this.expr(s.init, declared);
+    // `let x = null` is rejected: the compiler forces `var` here so the variable can later
+    // hold a non-null value (a `let` could never be reassigned to anything but null).
+    if (s.init && t === 'Null' && !s.isVar && !declared) {
+      this.err(s.nameStart, s.nameEnd, `cannot initialize immutable variable '${s.name}' with null; use 'var' instead`, 'null-immutable', { name: s.name, declStart: s.start });
+    }
     this.checkInit(s, declared, t);
     if (s.init && !declared && s.init.kind === 'Array' && s.init.elements.length === 0) {
       this.err(s.init.start, s.init.end, `cannot infer the element type of []; write the type: var ${s.name}: Int[] = [];`, 'infer-array');
     }
+    // Default initialization: `var x: Int;` (no init) is now valid; the compiler fills in the
+    // type's default value (0 for Int, 0.0 for Float, false for Bool, "" for String, null for T?).
+    // Classes and function-typed locals still need an explicit initializer.
     let type = declared && this.knownType(declared) ? declared : (declared ? null : (t && t !== 'Void' ? t : null));
     if (declared && !this.knownType(declared)) type = null;
     const sym = this.declareLocal('variable', s.name, s.nameStart, s.nameEnd, type, s.isVar, s, s.end);
     sym.inferred = !declared; sym.hasInit = !!s.init;
-    if (!s.init && s.isVar) { sym.needsAssign = true; this.da.set.delete(sym); }
     if (s.init) this.da.set.add(sym);
+    else if (s.isVar && declared) {
+      // OK — the variable has a default value. Don't track it as needs-assign anymore.
+    } else if (!s.isVar) {
+      // `let x;` is still an error, caught earlier by the parser.
+    }
   }
 
   checkInit(s, declared, t) {
     if (!s.init) return;
     if (t === 'Void') { this.err(s.init.start, s.init.end, `cannot initialize '${s.name}' with a Void value`, 'void-value'); return; }
+    // `null` into a non-nullable, non-var binding: the compiler says "cannot initialize ... with null; use T? or var".
+    if (t === 'Null' && declared && !isNullable(declared) && declared !== 'Null') {
+      // Allow `var x: SomeClass? = null;` etc. The `isNullable(declared)` test above already lets those through.
+      this.err(s.init.start, s.init.end, `cannot initialize '${s.name}' (${declared}) with null; use '${declared}?' or 'var'`, 'type-mismatch');
+      return;
+    }
     if (declared && t && this.knownType(declared) && !this.coercible(t, declared)) {
       this.err(s.init.start, s.init.end, `cannot initialize '${s.name}' (${declared}) with a value of type ${t}${this.hint(t, declared)}`, 'type-mismatch', this.castFix(t, declared));
     }
@@ -580,7 +697,7 @@ class Analyzer {
     } else {
       targetType = this.expr(tgt, null, 'write');
       if (tgt.kind === 'Member' && tgt.$sym && tgt.$sym.kind === 'field' && tgt.$sym.isVar === false && !(this.fn && this.fn.isInit && this.owner && this.owner.name === tgt.$sym.owner)) {
-        this.err(tgt.start, tgt.end, "cannot assign to an immutable value; it was declared with 'let'", 'immutable-assign', { name: tgt.name, field: true });
+        this.err(tgt.start, tgt.end, `cannot change a field of '${tgt.object.name || 'this value'}' from outside; it was declared with 'let'`, 'immutable-assign', { name: tgt.name, field: true });
       }
     }
     if (tgt.kind === 'Member' && tgt.name === 'length' && tgt.object.$t && isArrayType(tgt.object.$t)) {
@@ -598,7 +715,7 @@ class Analyzer {
       } else {
         const bin = s.op[0];
         const res = this.arith(bin, targetType, vt);
-        if (res === undefined) this.err(s.opStart, s.opEnd, `'${s.op}' cannot be used with ${targetType} and ${vt}`, 'type-mismatch');
+        if (res === undefined) this.err(s.opStart, s.opEnd, `operator '${s.op}' cannot be applied to ${targetType} and ${vt}`, 'type-mismatch');
         else if (res && !this.coercible(res, targetType)) this.err(s.value.start, s.value.end, `cannot assign a ${res} to a ${targetType} variable${this.hint(res, targetType)}`, 'type-mismatch', this.castFix(res, targetType));
       }
     }
@@ -611,6 +728,15 @@ class Analyzer {
     if (!from || !to) return true;
     if (from === to) return true;
     if (from === 'Int' && to === 'Float') return true;
+    // `null` is assignable to any nullable type (`T?`) or to `var` (handled by caller).
+    if (from === 'Null' && isNullable(to)) return true;
+    // A plain `T` widens to `T?`.
+    if (!isNullable(from) && isNullable(to) && unwrapNullable(to) === from) return true;
+    // An `Int` widens to `Float?`.
+    if (from === 'Int' && to === 'Float?') return true;
+    // Element-level widening for arrays: Int[] -> Float[] stays invalid (array covariance is unsound),
+    // but Int? -> Int?? is a no-op and T[] -> T[]? widens to nullable-array-of-T.
+    if (!isNullable(from) && isNullable(to) && isArrayType(unwrapNullable(to)) && unwrapNullable(to) === from) return true;
     return false;
   }
   hint(from, to) {
@@ -658,10 +784,12 @@ class Analyzer {
       case 'Float': return 'Float';
       case 'Bool': return 'Bool';
       case 'String': return 'String';
+      case 'Null': return 'Null';
       case 'Paren': return this.expr(e.expr, expected);
       case 'Interp': {
         for (const x of e.exprs) {
           const t = this.expr(x);
+          // `null` and `T?` interpolate as their string form (e.g. "null" or the value).
           if (t === 'Void') this.err(x.start, x.end, "a Void value can't go inside a string", 'void-value');
         }
         return 'String';
@@ -693,8 +821,14 @@ class Analyzer {
         const c = this.expr(e.cond);
         if (c && c !== 'Bool') this.err(e.cond.start, e.cond.end, `ternary condition must be Bool, but this is ${c}`, 'type-mismatch');
         const a = this.expr(e.then, expected), b = this.expr(e.else, expected);
+        // Ternary with null/T?/T: `cond ? a : null` is T?, `cond ? null : b` is T?, `cond ? T? : T` is T?.
+        if (a === 'Null' && b && b !== 'Void') return wrapNullable(b);
+        if (b === 'Null' && a && a !== 'Void') return wrapNullable(a);
         if (a && b && a !== 'Void' && b !== 'Void') {
           if (a === b) return a;
+          // T? and T unify to T?.
+          if (isNullable(a) && unwrapNullable(a) === b) return a;
+          if (isNullable(b) && unwrapNullable(b) === a) return b;
           if (isNumeric(a) && isNumeric(b)) return 'Float';
           this.err(e.opStart, e.end, `ternary branches have incompatible types: ${a} and ${b}`, 'type-mismatch');
           return null;
@@ -705,7 +839,9 @@ class Analyzer {
       case 'Call': return this.call(e);
       case 'Index': return this.index(e);
       case 'Member': return this.member(e, access);
+      case 'SafeMember': return this.safeMember(e, access);
       case 'Array': return this.array(e, expected);
+      case 'NamedInit': return this.namedInit(e, expected);
       default: return null;
     }
   }
@@ -715,10 +851,11 @@ class Analyzer {
     const v = this.lookupVar(name);
     if (v) {
       this.ref(e, v, access === 'write' ? 'write' : 'read');
-      if (v.needsAssign && access !== 'write' && !this.da.dead && !this.da.set.has(v)) {
-        this.err(e.start, e.end, `variable '${name}' is used before being assigned a value`, 'unassigned');
-      }
-      return v.type || null;
+      // The compiler no longer reports "used before being assigned"; default initialization
+      // (var x: Int;) gives every typed local a value. Skip the old check entirely.
+      // Null narrowing: inside a `if (x != null) { ... }` block we report the narrowed type.
+      const narrowed = this.narrowed.get(v) || v.type || null;
+      return narrowed;
     }
     const k = this.env.constants.get(name);
     if (k) { this.ref(e, k, 'read'); return 'Float'; }
@@ -769,9 +906,47 @@ class Analyzer {
       }
       return 'Bool';
     }
+    if (op === '??') {
+      const l = this.expr(e.left), r = this.expr(e.right);
+      // `a ?? b`: if `a` is `T?`, result is `T` (since b is the fallback). If `a` is non-nullable
+      // the compiler still accepts it (always picks a), and the result is `a`'s type.
+      if (l === 'Null') {
+        // `null ?? b` is just `b`.
+        return r || null;
+      }
+      if (l && isNullable(l)) {
+        const inner = unwrapNullable(l);
+        // b must be compatible with the unwrapped T (or also nullable).
+        if (r && r !== 'Void' && r !== 'Null' && this.knownType(inner) && !this.coercible(r, inner) && !this.coercible(r, l)) {
+          this.err(e.right.start, e.right.end, `cannot use ${r} as the fallback of ${l}; expected ${inner}`, 'type-mismatch');
+        }
+        return inner;
+      }
+      // Non-nullable LHS: `??` is a no-op but still legal. Result type is LHS.
+      if (l && r && r !== 'Void' && r !== 'Null' && this.knownType(l) && !this.coercible(r, l)) {
+        this.err(e.right.start, e.right.end, `cannot use ${r} as the fallback of ${l}; expected ${l}`, 'type-mismatch');
+      }
+      return l || r || null;
+    }
     const l = this.expr(e.left), r = this.expr(e.right);
     if (l === 'Void' || r === 'Void') { this.err(e.opStart, e.opEnd, `a Void value can't be used with '${op}'`, 'void-value'); return null; }
     if (op === '==' || op === '!=' || op === '<' || op === '<=' || op === '>' || op === '>=') {
+      // `null == null`, `null == T?`, `T? == T?` etc. are valid equality checks (yield Bool).
+      if (op === '==' || op === '!=') {
+        if (l === 'Null' || r === 'Null') {
+          // `null == x` is fine when x is nullable or also null.
+          const other = l === 'Null' ? r : l;
+          if (other && other !== 'Null' && !isNullable(other) && this.knownType(other)) {
+            // Comparing null with a non-nullable T is an error: T can never be null.
+            this.err(e.opStart, e.opEnd, `cannot compare null with ${other} (it can never be null)`, 'type-mismatch');
+          }
+          return 'Bool';
+        }
+        // T? == T? is OK; T? == T is OK (auto-narrow); T == T? is OK.
+        if (l && r && isNullable(l) && unwrapNullable(l) === r) return 'Bool';
+        if (l && r && isNullable(r) && unwrapNullable(r) === l) return 'Bool';
+        if (l && r && isNullable(l) && isNullable(r) && unwrapNullable(l) === unwrapNullable(r)) return 'Bool';
+      }
       if (l && r) {
         const lu = this.env.types.has(l.replace(/\[\]/g, '')), ru = this.env.types.has(r.replace(/\[\]/g, ''));
         if (lu || ru) {
@@ -811,6 +986,11 @@ class Analyzer {
     const target = e.type.name;
     if (!src || !this.knownType(target)) return this.knownType(target) ? target : null;
     if (src === target) return target;
+    // T? as T? / T as T? / T? as T are all valid (narrowing/widening nullability).
+    if (isNullable(src) || isNullable(target)) {
+      if (unwrapNullable(src) === unwrapNullable(target)) return target;
+      if (src === 'Null' && isNullable(target)) return target;
+    }
     if (isNumeric(src) && isNumeric(target)) return target;
     if (src === 'Void') return target;
     let msg = `cannot cast ${src} to ${target}`;
@@ -845,7 +1025,7 @@ class Analyzer {
       const et = elemType(expected);
       types.forEach((t, i) => {
         if (t && t !== 'Void' && !this.coercible(t, et)) {
-          this.err(e.elements[i].start, e.elements[i].end, `array elements must all have the same type: expected ${et}, but this is ${t}`, 'type-mismatch');
+          this.err(e.elements[i].start, e.elements[i].end, `an array of ${et} cannot hold a value of type ${t}`, 'type-mismatch');
         }
       });
       return expected;
@@ -854,7 +1034,7 @@ class Analyzer {
     if (!first) return null;
     types.forEach((t, i) => {
       if (t && t !== 'Void' && t !== first && !(isNumeric(t) && isNumeric(first))) {
-        this.err(e.elements[i].start, e.elements[i].end, `array elements must all have the same type: expected ${first}, but this is ${t}`, 'type-mismatch');
+        this.err(e.elements[i].start, e.elements[i].end, `an array of ${first} cannot hold a value of type ${t}`, 'type-mismatch');
       }
     });
     if (types.some((t) => t === 'Float') && types.every((t) => !t || isNumeric(t))) return 'Float[]';
@@ -892,6 +1072,21 @@ class Analyzer {
     }
     const ot = this.expr(e.object);
     if (!ot) return null;
+    // Member access on a nullable T? must use `?.` — `a.b` on `a: T?` is an error.
+    if (isNullable(ot) && ot !== 'Null') {
+      // Suppress cascades when there was a parse error nearby on this line.
+      if (this.parseErrorLines && this.parseErrorLines.has(an_lineOf(this.an, e.dotStart))) return null;
+      this.err(e.dotStart, e.nameEnd, `cannot access member '${e.name}' on nullable type '${ot}'; use '?.'`, 'nullable-member', { name: e.name, type: ot, dotStart: e.dotStart, dotEnd: e.dotStart + 1 });
+      // Still try to resolve the member against the unwrapped type so the editor can offer completions/refs.
+      const inner = unwrapNullable(ot);
+      const t = inner && this.env.types.get(inner);
+      if (t) {
+        const f = t.fieldMap.get(e.name);
+        if (f) { e.$sym = f; return f.type; }
+        if (t.methods.has(e.name)) { e.$methods = t.methods.get(e.name); e.$ownerType = t; return null; }
+      }
+      return null;
+    }
     if (isArrayType(ot)) {
       if (e.name === 'length') return 'Int';
       if (ARRAY_METHODS.some((m) => m.name === e.name)) { e.$arrayMethod = e.name; return null; }
@@ -915,6 +1110,105 @@ class Analyzer {
       this.err(e.nameStart, e.nameEnd, `a value of type ${ot} has no members`, 'unknown-member');
     }
     return null;
+  }
+
+  // ---- null-safe member access ----
+  /** `a?.b` — narrows `a` to its underlying type for the lookup, then wraps the result in `?`. */
+  safeMember(e, access) {
+    // Suppress cascades: if the previous statement had a parse error, skip nullable-call diagnostics
+    // that would just be noise (e.g. after `Int?[]` was misparsed).
+    if (this.parseErrorLines && this.parseErrorLines.has(an_lineOf(this.an, e.dotStart))) return null;
+    const ot = this.expr(e.object);
+    if (!ot) return null;
+    if (ot === 'Null') return 'Null';
+    if (!isNullable(ot)) {
+      // `a?.b` on a non-nullable `a`: still legal (just always picks `a.b`), result is wrapNullable(field type).
+      // Don't error — the compiler accepts it.
+    }
+    const inner = unwrapNullable(ot);
+    if (inner && isArrayType(inner)) {
+      // `.length` on a nullable array: `arr?.length` -> Int?.
+      if (e.name === 'length') return wrapNullable('Int');
+      if (ARRAY_METHODS.some((m) => m.name === e.name)) { e.$arrayMethod = e.name; return null; }
+      this.err(e.nameStart, e.nameEnd, `arrays only have a 'length' property; '${e.name}' is not one (use push/pop/insert/remove/resize/concat as methods)`, 'unknown-member');
+      return null;
+    }
+    const t = inner && this.env.types.get(inner);
+    if (t) {
+      const f = t.fieldMap.get(e.name);
+      if (f) {
+        if (f.isPrivate && !(this.owner && this.owner.name === t.name)) this.err(e.nameStart, e.nameEnd, `field '${e.name}' of '${t.name}' is private`, 'private');
+        this.ref({ start: e.nameStart, end: e.nameEnd }, f, access === 'write' ? 'write' : 'read');
+        e.$sym = f;
+        // Result of `?.` is always nullable.
+        return wrapNullable(f.type);
+      }
+      if (t.methods.has(e.name)) { e.$methods = t.methods.get(e.name); e.$ownerType = t; return null; }
+      this.err(e.nameStart, e.nameEnd, `'${t.name}' has no field '${e.name}'${didYouMean(e.name, [...t.fieldMap.keys(), ...t.methods.keys()])}`, 'unknown-member', { suggest: closest(e.name, [...t.fieldMap.keys(), ...t.methods.keys()]) });
+      return null;
+    }
+    if (inner && PRIMITIVES.includes(inner)) {
+      this.err(e.nameStart, e.nameEnd, `a value of type ${inner} has no members`, 'unknown-member');
+    }
+    return null;
+  }
+
+  // ---- named struct/class initializer ----
+  /** `Name { field: value, ... }` — partial initialization of a struct or class. */
+  namedInit(e, expected) {
+    const nameTok = e.head;
+    const type = this.env.types.get(nameTok.name);
+    if (!type) {
+      // Treat an unknown name as a regular identifier reference so users still get the
+      // "unknown name" diagnostic from ident() if applicable.
+      this.ident(nameTok, 'read');
+      if (!this.env.namespaces.has(nameTok.name)) {
+        this.err(nameTok.start, nameTok.end, `unknown type '${nameTok.name}'`, 'unknown-type');
+      }
+      return null;
+    }
+    this.ref({ start: nameTok.start, end: nameTok.end }, type, 'type');
+    e.$type = type;
+    if (type.kind === 'native-class') {
+      // Library classes use positional constructors; named init doesn't apply.
+      this.err(nameTok.start, nameTok.end, `'${type.name}' is a library class; use ${type.name}(...), not a named initializer`, 'named-init-not-struct');
+      return type.name;
+    }
+    if (type.kind === 'class') {
+      // Named init on a class is only valid if the class has a default init (zero fields filled).
+      // The compiler still allows `P { a: 1 }` for classes too, matching positional partial init.
+    }
+    const seen = new Map();
+    for (const fld of e.fields) {
+      const f = type.fieldMap.get(fld.name);
+      if (!f) {
+        const opts = type.fields.map((x) => x.name);
+        this.err(fld.nameStart, fld.nameEnd, `'${type.name}' has no field '${fld.name}'${didYouMean(fld.name, opts)}`, 'unknown-field', { suggest: closest(fld.name, opts) });
+        this.expr(fld.value);
+        continue;
+      }
+      if (seen.has(fld.name)) {
+        this.err(fld.nameStart, fld.nameEnd, `field '${fld.name}' is set more than once in this initializer`, 'dup-field', { firstStart: seen.get(fld.name) });
+        this.expr(fld.value);
+        continue;
+      }
+      seen.set(fld.name, fld.nameStart);
+      const vt = this.expr(fld.value, f.type);
+      if (vt && vt !== 'Void' && f.type && this.knownType(f.type) && !this.coercible(vt, f.type)) {
+        this.err(fld.value.start, fld.value.end, `field '${fld.name}' of '${type.name}' is ${f.type}, but this value is ${vt}${this.hint(vt, f.type)}`, 'type-mismatch');
+      }
+    }
+    // For a class, every field that wasn't named and has no default initializer must be supplied.
+    if (type.kind === 'class') {
+      for (const f of type.fields) {
+        if (!seen.has(f.name) && !f.node.init) {
+          this.err(nameTok.start, nameTok.end, `class '${type.name}' is missing field '${f.name}' in this initializer (it has no default value)`, 'missing-field', { name: f.name, type: type.name, classStart: type.node.start });
+        }
+      }
+    }
+    // Structs accept partial init: missing fields default to their own default value (0, "", null, etc.).
+    this.an.calls.push({ node: e, ctor: type, name: type.name, named: true });
+    return type.name;
   }
 
   // ---- calls ----
@@ -1014,8 +1308,10 @@ class Analyzer {
   construct(e, type, argTypes) {
     this.an.calls.push({ node: e, ctor: type, name: type.name });
     if (type.kind === 'struct') {
-      if (argTypes.length !== type.fields.length) {
-        this.err(e.start, e.end, `'${type.name}' needs ${type.fields.length} value(s), one per field, but got ${argTypes.length}`, 'ctor-arity');
+      // Partial init is valid: missing fields default to their own default value (0 for Int, etc.).
+      // The compiler therefore reports `needs at most N value(s)` only when there are too many.
+      if (argTypes.length > type.fields.length) {
+        this.err(e.start, e.end, `'${type.name}' needs at most ${type.fields.length} value(s), one per field, but got ${argTypes.length}`, 'ctor-arity');
       } else {
         argTypes.forEach((t, i) => {
           const ft = type.fields[i].type;
@@ -1055,6 +1351,12 @@ class Analyzer {
     const ot = this.expr(c.object);
     c.$t = null;
     if (!ot) return null;
+    // Calling a method on a nullable receiver is an error: `p.foo()` where `p: P?` must use `p?.foo()`.
+    if (isNullable(ot) && ot !== 'Null') {
+      if (this.parseErrorLines && this.parseErrorLines.has(an_lineOf(this.an, c.object.end))) return null;
+      this.err(c.dotStart || c.object.end, c.nameEnd, `cannot call method '${c.name}' on nullable type '${ot}'; use '?.'`, 'nullable-call', { name: c.name, type: ot, dotStart: c.dotStart, dotEnd: (c.dotStart || c.object.end) + 1 });
+      return null;
+    }
     if (isArrayType(ot)) return this.arrayMethod(e, c, ot, argTypes);
     const t = this.env.types.get(ot);
     if (t) {
@@ -1144,6 +1446,11 @@ class Analyzer {
 
 function analyze(file, text, host) {
   return new Analyzer(file, text, host).run();
+}
+
+/** Helper used by the nullable suppression: which line is `offset` on, in this analysis? */
+function an_lineOf(an, offset) {
+  return an.lineMap.position(offset).line;
 }
 
 module.exports = { analyze, Analysis, Scope, ERR, WARN, HINT };

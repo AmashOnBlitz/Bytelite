@@ -18,7 +18,12 @@ function candidates(an, offset, chain) {
   if (!t) return [];
   const fnSigs = (list) => list.map((f) => ({ name: f.name, params: f.params, ret: f.ret, sym: f, ctor: f.name === 'init' }));
   const typeSigs = (def) => {
-    if (def.kind === 'struct') return [{ name: def.name, params: def.fields.map((f) => ({ name: f.name, type: f.type })), ret: def.name, sym: def, ctor: true }];
+    if (def.kind === 'struct') {
+      // Partial init: every prefix of the field list is a valid argument count.
+      // We expose the full list as the "primary" signature; signature help picks the matching
+      // overload based on how many args the user has typed.
+      return [{ name: def.name, params: def.fields.map((f) => ({ name: f.name, type: f.type })), ret: def.name, sym: def, ctor: true, partial: true }];
+    }
     const inits = def.inits.length ? def.inits : [{ params: [] }];
     return inits.map((i) => ({ name: def.name, params: i.params, ret: def.name, sym: def, ctor: true }));
   };
@@ -77,9 +82,16 @@ class SignatureProvider {
       const label = `${c.name}(${paramList(c.params)})${c.ctor ? '' : ' -> ' + c.ret}`;
       const si = new vscode.SignatureInformation(label, c.sym ? describeSymbol(c.sym) : new vscode.MarkdownString(c.doc || ''));
       si.parameters = c.params.map((p) => new vscode.ParameterInformation(`${p.name}: ${p.type}`));
+      if (c.partial) si.documentation = new vscode.MarkdownString(`Struct initializer: pass any prefix of the fields (missing ones default to their type's zero value).`);
       return si;
     });
     const argc = call.argIndex + 1;
+    // For partial struct init, every prefix is valid — pick the single signature and clamp the active parameter.
+    if (cands.length === 1 && cands[0].partial) {
+      help.activeSignature = 0;
+      help.activeParameter = Math.min(call.argIndex, Math.max(0, cands[0].params.length - 1));
+      return help;
+    }
     let pick = cands.findIndex((c) => c.params.length === argc);
     if (pick < 0) pick = cands.findIndex((c) => c.params.length >= argc);
     if (pick < 0) pick = cands.length - 1;

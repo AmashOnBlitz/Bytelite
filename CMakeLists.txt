@@ -12,7 +12,7 @@ set(BYTELET_FILE_EXT  ".byt")
 set(BYTELET_CLI_NAME  "bytelite")
 
 project(${BYTELET_LANG_NAME}
-    VERSION 1.1.0
+    VERSION 1.1.1
     LANGUAGES C CXX
 )
 
@@ -447,6 +447,7 @@ configure_file(
 add_executable(${BYTELET_CLI_NAME}
     src/main.cpp
     src/SelfTest.h
+    src/welcome/WelcomeWindow.h
     src/frontend/Lexer.cpp
     src/frontend/Lexer.h
     src/frontend/Parser.cpp
@@ -514,6 +515,20 @@ if(WIN32)
         "${CMAKE_CURRENT_BINARY_DIR}/bytelite.rc"
     )
 
+    target_sources(${BYTELET_CLI_NAME} PRIVATE
+        src/welcome/WelcomeWindow.cpp
+    )
+
+    target_link_libraries(${BYTELET_CLI_NAME} PRIVATE
+        d2d1
+        dwrite
+        user32
+        gdi32
+        shell32
+        ole32
+        advapi32
+    )
+
 endif()
 
 target_include_directories(${BYTELET_CLI_NAME} PRIVATE
@@ -523,6 +538,7 @@ target_include_directories(${BYTELET_CLI_NAME} PRIVATE
 
 target_include_directories(${BYTELET_CLI_NAME} SYSTEM PRIVATE
     ${LLVM_INCLUDE_DIRS}
+    ${LLD_INCLUDE_DIRS}
 )
 
 target_link_libraries(${BYTELET_CLI_NAME} PRIVATE

@@ -292,8 +292,16 @@
       "match": "\\bas\\b"
     },
     "bool": {
-      "name": "constant.language.boolean.byt",
-      "match": "\\b(true|false)\\b"
+      "patterns": [
+        {
+          "name": "constant.language.null.byt",
+          "match": "\\bnull\\b"
+        },
+        {
+          "name": "constant.language.boolean.byt",
+          "match": "\\b(true|false)\\b"
+        }
+      ]
     },
     "self": {
       "name": "variable.language.self.byt",
@@ -316,6 +324,10 @@
         {
           "name": "entity.name.type.byt",
           "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\s*\\[\\s*\\])"
+        },
+        {
+          "name": "keyword.operator.type.nullable.byt",
+          "match": "(?<=[A-Za-z0-9_\\]])\\?(?!\\?|\\.)"
         }
       ]
     },
@@ -350,6 +362,28 @@
     },
     "member": {
       "patterns": [
+        {
+          "match": "(\\?\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.nullable.byt"
+            },
+            "2": {
+              "name": "entity.name.function.member.byt"
+            }
+          }
+        },
+        {
+          "match": "(\\?\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.nullable.byt"
+            },
+            "2": {
+              "name": "variable.other.property.byt"
+            }
+          }
+        },
         {
           "match": "(\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
           "captures": {
@@ -406,7 +440,11 @@
         },
         {
           "name": "keyword.operator.ternary.byt",
-          "match": "\\?|(?<=\\s):(?=\\s)"
+          "match": "\\?(?!\\?)|(?<=\\s):(?=\\s)"
+        },
+        {
+          "name": "keyword.operator.null-coalescing.byt",
+          "match": "\\?\\?"
         },
         {
           "name": "keyword.operator.arithmetic.byt",

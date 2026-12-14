@@ -21,5 +21,6 @@
     { "beforeText": "^\\s*\\*(?!/)([^*]|\\*(?!/))*$", "action": { "indent": "none", "appendText": "* " } },
     { "beforeText": "^\\s*(if|while|for)\\s*\\(.*\\)\\s*$", "action": { "indent": "indent" } },
     { "beforeText": "^\\s*else\\s*$", "action": { "indent": "indent" } }
-  ]
+  ],
+  "electricCharacters": ["{", "(", "[", "?"]
 }

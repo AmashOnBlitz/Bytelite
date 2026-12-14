@@ -9,7 +9,7 @@ const { tokenize } = require('./lexer');
 class ParseFailure extends Error {}
 
 const LEVELS = [
-  ['?'], ['or'], ['and'], ['==', '!='], ['<', '<=', '>', '>='], ['+', '-'], ['*', '/', '%'],
+  ['?'], ['??'], ['or'], ['and'], ['==', '!='], ['<', '<=', '>', '>='], ['+', '-'], ['*', '/', '%'],
 ];
 const MAX_DEPTH = 100;
 const TYPE_TOKENS = new Set(['Int', 'Float', 'Bool', 'String']);
@@ -122,7 +122,7 @@ class Parser {
     const t = this.cur;
     let base;
     if (TYPE_TOKENS.has(t.type) || t.type === 'ident') { base = t.value; this.advance(); }
-    else if (allowVoid && t.type === 'Void') { this.advance(); return { kind: 'TypeRef', name: 'Void', base: 'Void', dims: 0, start: t.start, end: t.end, baseEnd: t.end }; }
+    else if (allowVoid && t.type === 'Void') { this.advance(); return { kind: 'TypeRef', name: 'Void', base: 'Void', dims: 0, nullable: false, start: t.start, end: t.end, baseEnd: t.end }; }
     else this.fail(t, 'expected a type name');
     const baseEnd = t.end;
     let dims = 0;
@@ -131,7 +131,11 @@ class Parser {
       this.expect(']', "expected ']' in array type");
       dims++;
     }
-    return { kind: 'TypeRef', name: base + '[]'.repeat(dims), base, dims, start: t.start, end: this.prev.end, baseEnd };
+    // T? or T[]? — nullable wrapper, allowed on any type (including arrays).
+    let nullable = false;
+    if (this.check('?')) { this.advance(); nullable = true; }
+    const name = base + '[]'.repeat(dims) + (nullable ? '?' : '');
+    return { kind: 'TypeRef', name, base, dims, nullable, start: t.start, end: this.prev.end, baseEnd };
   }
 
   declaration() {
@@ -273,7 +277,8 @@ class Parser {
     f.name = nameTok.value; f.nameStart = nameTok.start; f.nameEnd = nameTok.end;
     this.expect(':', "expected ':' after field name (fields need a type)");
     f.type = this.parseType(false);
-    if (this.match('=')) f.init = this.expression();
+    f.typeEnd = this.prev.end;
+    if (this.match('=')) { f.eqStart = this.prev.start; f.init = this.expression(); }
     this.expectSemicolon("expected ';' after field");
     f.end = this.prev.end;
     f.incomplete = false;
@@ -487,6 +492,14 @@ class Parser {
         const m = this.cur.type === 'ident' ? this.advance() : null;
         if (!m) return this.fail(this.cur, "expected a member name after '.'");
         e = { kind: 'Member', object: e, name: m.value, nameStart: m.start, nameEnd: m.end, dotStart: dot.start, start: e.start, end: m.end };
+      } else if (this.check('?.')) {
+        const dot = this.advance();
+        const m = this.cur.type === 'ident' ? this.advance() : null;
+        if (!m) return this.fail(this.cur, "expected a member name after '?.'");
+        e = { kind: 'SafeMember', object: e, name: m.value, nameStart: m.start, nameEnd: m.end, dotStart: dot.start, start: e.start, end: m.end };
+      } else if (this.check('{') && namedInitHead(e)) {
+        // Named struct/class initializer: Name { field: value, ... }
+        e = this.parseNamedInit(e);
       } else break;
     }
     return e;
@@ -498,6 +511,7 @@ class Parser {
       case 'int': this.advance(); return { kind: 'Int', value: t.value, start: t.start, end: t.end };
       case 'float': this.advance(); return { kind: 'Float', value: t.value, start: t.start, end: t.end };
       case 'true': case 'false': this.advance(); return { kind: 'Bool', value: t.type === 'true', start: t.start, end: t.end };
+      case 'null': this.advance(); return { kind: 'Null', start: t.start, end: t.end };
       case 'string': this.advance(); return { kind: 'String', value: unescape(t.value.slice(1, -1)), start: t.start, end: t.end };
       case 'strstart': return this.interpolated();
       case 'self': this.advance(); return { kind: 'Self', name: 'self', start: t.start, end: t.end };
@@ -534,11 +548,33 @@ class Parser {
     }
     return { kind: 'Interp', parts, exprs, start: start.start, end: this.prev.end };
   }
+
+  /** Parse `Name { field: value, ... }`. The head identifier is already in `head`. */
+  parseNamedInit(head) {
+    const open = this.advance(); // {
+    const fields = [];
+    if (!this.check('}')) {
+      do {
+        const nameTok = this.expect('ident', "expected a field name in initializer");
+        this.expect(':', "expected ':' after field name in initializer");
+        const val = this.expression();
+        fields.push({ name: nameTok.value, nameStart: nameTok.start, nameEnd: nameTok.end, value: val });
+      } while (this.match(','));
+      // tolerate a trailing comma by allowing '}' right after
+    }
+    this.expect('}', "expected '}' to close initializer");
+    return { kind: 'NamedInit', head, fields, openStart: open.start, closeEnd: this.prev.end, start: head.start, end: this.prev.end };
+  }
 }
 
 function isPlace(e) {
   if (e.kind === 'Paren') return false;
-  return e.kind === 'Ident' || e.kind === 'Index' || e.kind === 'Member';
+  return e.kind === 'Ident' || e.kind === 'Index' || e.kind === 'Member' || e.kind === 'SafeMember';
+}
+
+/** A named initializer `Name { ... }` is only valid when the head is a plain identifier that names a type (capitalized). */
+function namedInitHead(e) {
+  return e && e.kind === 'Ident' && /^[A-Z]/.test(e.name);
 }
 
 function unescape(s) {

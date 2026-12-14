@@ -23,6 +23,7 @@
 #include "backend/CodeGen.h"
 #ifdef _WIN32
 #include <windows.h>
+#include "welcome/WelcomeWindow.h"
 #else
 #include <unistd.h>
 #include <limits.h>
@@ -100,7 +101,7 @@ namespace {
 			<< "  --emit-ir                 Emit LLVM IR instead of executable\n"
 			<< '\n'
 			<< "IMPORTS\n"
-			<< "  import \"math\";             Built-in native library\n"
+			<< "  import \"math\";             Built-in or installed standard library\n"
 			<< "  import \"utils.byt\";        User module, relative to script\n"
 			<< '\n'
 			<< "NOTE\n"
@@ -162,6 +163,24 @@ namespace {
 		return "";
 	}
 
+	std::string ResolveStdLibPath(const std::string& importPath)
+	{
+		std::string installDir = GetInstallDir();
+		if (installDir.empty())
+			return "";
+
+		std::filesystem::path stdLibDir = std::filesystem::path(installDir) / "stdlib";
+		std::filesystem::path candidates[] = {
+			stdLibDir / (importPath + ".byt"),
+			std::filesystem::path(installDir) / (importPath + ".byt")
+		};
+		for (const std::filesystem::path& candidate : candidates) {
+			if (std::filesystem::exists(candidate))
+				return std::filesystem::weakly_canonical(candidate).string();
+		}
+		return "";
+	}
+
 	bool ParseFile(
 		const std::string& path,
 		const std::string& source,
@@ -217,19 +236,24 @@ namespace {
 			}
 
 			std::filesystem::path importPath(imp->path);
-			if (!importPath.has_extension() || importPath.extension() != ".byt") {
-				diags.Add(Stage::Semantic, filePath, imp->line, imp->column,
-					"user modules must use .byt extension: import \"" + imp->path + ".byt\"; (std libs like math use bare name)");
-				imp->isUserModule = true;
-				entry.push_back(std::move(stmt));
-				continue;
+			std::string resolved;
+			if (importPath.extension() == ".byt") {
+				resolved = ResolveModulePath(imp->path, baseDir);
 			}
-
-			std::string resolved = ResolveModulePath(imp->path, baseDir);
+			else {
+				resolved = ResolveStdLibPath(imp->path);
+				if (resolved.empty()) {
+					diags.Add(Stage::Semantic, filePath, imp->line, imp->column,
+							  "user modules must use .byt extension: import \"" + imp->path + ".byt\"; (std libs like math use bare name)");
+					imp->isUserModule = true;
+					entry.push_back(std::move(stmt));
+					continue;
+				}
+			}
 			if (resolved.empty()) {
 				std::string installDir = GetInstallDir();
 				diags.Add(Stage::Semantic, filePath, imp->line, imp->column,
-					"cannot find module '" + imp->path + "'; no such file in " + baseDir + " or " + installDir);
+						  "cannot find module '" + imp->path + "'; no such file in " + baseDir + " or " + installDir);
 				imp->isUserModule = true;
 				entry.push_back(std::move(stmt));
 				continue;
@@ -238,7 +262,7 @@ namespace {
 			std::string moduleSource;
 			if (!ReadFile(resolved, moduleSource)) {
 				diags.Add(Stage::Semantic, filePath, imp->line, imp->column,
-					"cannot open module file '" + resolved + "'");
+						  "cannot open module file '" + resolved + "'");
 				imp->isUserModule = true;
 				entry.push_back(std::move(stmt));
 				continue;
@@ -540,7 +564,28 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	return EXITOK;
 }
 
+#ifdef _WIN32
+int ShowWelcome() {
+	bytelite::welcome::WelcomeInfo info;
+	info.languageName = std::string(LANGUAGENAME);
+	info.cliName = std::string(CLINAME);
+	info.version = std::string(VERSION);
+	info.fileExtension = std::string(FILEEXTENSION);
+	info.binDir = GetExeDir();
+	info.rootDir = std::filesystem::weakly_canonical(info.binDir / "..");
+	return bytelite::welcome::Show(info);
+}
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef _WIN32
+	if (argc < 2 && bytelite::welcome::IsStandaloneLaunch()) {
+		FreeConsole();
+		return ShowWelcome();
+	}
+	if (argc == 2 && std::string_view(argv[1]) == "--welcome")
+		return ShowWelcome();
+#endif
 
 	if (argc < 2) {
 		std::cerr << "error: no input given\n\n";
@@ -567,7 +612,7 @@ int main(int argc, char* argv[]) {
 	if (arg == "--types") {
 		return DumpTypes(argc, argv);
 	}
-	if (arg == "--selftest") 
+	if (arg == "--selftest")
 		return RunSelfTest();
 
 	if (arg.starts_with("-")) {

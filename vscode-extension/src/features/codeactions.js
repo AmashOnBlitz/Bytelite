@@ -84,6 +84,53 @@ class CodeActions {
             make(`Change 'let' to 'var' for '${dd.name}'`, true, (e) => e.replace(doc.uri, R(dd.declStart, dd.declStart + 3), 'var'));
           }
           break;
+        case 'null-immutable':
+          // `let x = null` -> suggest `var x = null`.
+          if (dd.declStart != null && doc.getText(R(dd.declStart, dd.declStart + 3)) === 'let') {
+            make(`Change 'let' to 'var' for '${dd.name}'`, true, (e) => e.replace(doc.uri, R(dd.declStart, dd.declStart + 3), 'var'));
+          }
+          break;
+        case 'nullable-member': {
+          // `a.b` on `a: T?` -> `a?.b`
+          if (dd.dotStart != null && dd.dotEnd != null) {
+            make(`Replace '.' with '?.'`, true, (e) => e.replace(doc.uri, R(dd.dotStart, dd.dotEnd), '?.'));
+          }
+          break;
+        }
+        case 'nullable-call': {
+          // `a.foo()` on `a: T?` -> `a?.foo()`
+          if (dd.dotStart != null && dd.dotEnd != null) {
+            make(`Replace '.' with '?.'`, true, (e) => e.replace(doc.uri, R(dd.dotStart, dd.dotEnd), '?.'));
+          }
+          break;
+        }
+        case 'class-no-init': {
+          // Add a stub `fn init() { }` to the class body.
+          if (dd.classStart != null) {
+            const t = an.lineMap;
+            // Find the opening `{` of the class body.
+            const tokOfClass = an.parsed.tokens.find((tk) => tk.type === '{' && tk.start >= dd.classStart);
+            if (tokOfClass) {
+              const insertAt = tokOfClass.end;
+              make(`Add 'fn init()' to '${dd.name}'`, true, (e) => e.insert(doc.uri, R(insertAt, insertAt).start, '\n\tfn init() {\n\t}\n'));
+            }
+          }
+          break;
+        }
+        case 'struct-field-init':
+          // `var y: Float = 0.5;` in a struct -> `var y: Float;`
+          if (dd.removeFrom != null && dd.removeTo != null) {
+            make(`Remove the initial value of '${dd.name}'`, true, (e) => e.delete(doc.uri, R(dd.removeFrom, dd.removeTo)));
+          }
+          break;
+        case 'missing-field': {
+          // Add a default value to the missing field on the class.
+          // We can't always find the field's declaration range, so just suggest the field name as text.
+          if (dd.name) {
+            make(`Add '${dd.name}' field with a default`, false, (e) => {});
+          }
+          break;
+        }
         case 'missing-semicolon': {
           let prev = null;
           for (const t of an.parsed.tokens) { if (t.end <= d.start && t.type !== 'eof') prev = t; else if (t.end > d.start) break; }

@@ -1,7 +1,13 @@
 ; Bytelite installer. Lives in <repo>\installer\. Build with build-installer.ps1 (or .cmd).
-#define AppName    "Bytelite"
-#define AppVersion "1.1.0"
-#define Publisher  "Amash"
+; Version / publisher come from installer\config\app.psd1 via build-installer.ps1 (config\release.generated.iss).
+; The fallback below only applies if you compile this file directly in the Inno IDE.
+#if FileExists(AddBackslash(SourcePath) + "config\release.generated.iss")
+  #include "config\release.generated.iss"
+#else
+  #define AppName    "Bytelite"
+  #define AppVersion "1.1.0"
+  #define Publisher  "Amash Shafi Jami"
+#endif
 #define InstallSrc "..\out\windows\install\x64-release"
 #define SysrootSrc "sysroot"
 

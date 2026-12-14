@@ -5,7 +5,7 @@ const fs = require('fs');
 const { stringState, chainBefore, resolveChain, contextAt } = require('../core/typing');
 const { LIBRARIES, LIBRARY_NAMES, ARRAY_METHODS } = require('../core/stdlib');
 const { KEYWORDS, TYPES } = require('../core/docs');
-const { librarySymbols, isArrayType, elemType } = require('../core/symbols');
+const { librarySymbols, isArrayType, elemType, isNullable, unwrapNullable } = require('../core/symbols');
 const { describeSymbol, callSnippet, fnDecl, paramList } = require('./describe');
 
 const K = vscode.CompletionItemKind;
@@ -34,21 +34,41 @@ class CompletionProvider {
     const st = stringState(prefix);
     if (st === 'comment' || st === 'string') return [];
 
-    // ---- member access ----
+    // ---- named initializer field position: Name { field: ... , field: <here> } ----
+    const namedField = this.detectNamedInitFieldPosition(text, offset, prefix);
+    if (namedField) return this.namedInitFieldItems(an, namedField, offset);
+
+    // ---- null-safe member access `?.` ----
+    const safeDot = /(\?\.)\s*([A-Za-z_]\w*)?$/.exec(prefix);
+    if (safeDot) {
+      const dotAt = safeDot.index;
+      const chain = chainBefore(text, lineStart + dotAt);
+      const res = resolveChain(an, offset, chain);
+      return res ? this.memberItems(an, res, offset, /*safe*/true) : [];
+    }
+
+    // ---- member access `.` ----
     const dot = /(\.)\s*([A-Za-z_]\w*)?$/.exec(prefix);
     if (dot) {
       const dotAt = dot.index;
       if (prefix[dotAt - 1] === '.' || /\d/.test(prefix[dotAt - 1] || '') && !/[A-Za-z_]\d*$/.test(prefix.slice(0, dotAt))) return [];
       const chain = chainBefore(text, lineStart + dotAt);
       const res = resolveChain(an, offset, chain);
+      // If the receiver is nullable and we used `.`, suggest `?.` members as a hint.
+      if (res && res.type && isNullable(res.type)) {
+        const items = this.memberItems(an, { ...res, type: unwrapNullable(res.type) }, offset);
+        // Tag every item so a quick accept still works, but the detail says "use ?.".
+        for (const it of items) it.detail = (it.detail || '') + '  (use ?.)';
+        return items;
+      }
       return res ? this.memberItems(an, res, offset) : [];
     }
 
     // ---- type position ----
-    const typePos = /(?::\s*|->\s*|\bas\s+)([A-Za-z_]\w*)?$/.exec(prefix);
+    const typePos = /(?::\s*|->\s*|\bas\s+)([A-Za-z_]\w*\??)$/.exec(prefix);
     if (typePos) {
       const stmt = prefix.slice(Math.max(prefix.lastIndexOf(';'), prefix.lastIndexOf('{'), prefix.lastIndexOf('(')) + 1);
-      const isTernary = /:\s*([A-Za-z_]\w*)?$/.test(prefix) && stmt.includes('?') && !/->/.test(stmt);
+      const isTernary = /:\s*([A-Za-z_]\w*\??)$/.test(prefix) && stmt.includes('?') && !/->/.test(stmt);
       if (!isTernary) return this.typeItems(an, { allowVoid: /->\s*[A-Za-z_]*$/.test(prefix), offset });
     }
 
@@ -216,11 +236,82 @@ class CompletionProvider {
     for (const name of ['Int', 'Float', 'Bool', 'String']) {
       const it = new vscode.CompletionItem(name, K.Struct);
       it.detail = 'built-in type'; it.documentation = md(TYPES[name].doc); it.sortText = '0' + name; items.push(it);
+      // Offer the nullable variant `T?` too.
+      const nit = new vscode.CompletionItem(name + '?', K.Struct);
+      nit.detail = `nullable ${name}`; nit.documentation = md(`A \`${name}\` that can also be \`null\`. Use \`?.\` and \`??\` to work with it.`); nit.sortText = '0' + name + '?'; items.push(nit);
     }
     if (allowVoid) { const v = new vscode.CompletionItem('Void', K.Struct); v.detail = 'no value'; v.documentation = md(TYPES.Void.doc); v.sortText = '0Void'; items.push(v); }
     for (const t of an.env.types.values()) {
       const it = new vscode.CompletionItem(t.name, t.kind === 'struct' ? K.Struct : K.Class);
       it.detail = `${t.kind === 'struct' ? 'struct' : 'class'} ${t.name}`; it.documentation = describeSymbol(t); it.sortText = '1' + t.name; items.push(it);
+      // Nullable variant for user types too.
+      const nit = new vscode.CompletionItem(t.name + '?', K.Struct);
+      nit.detail = `nullable ${t.kind} ${t.name}`; nit.documentation = md(`A \`${t.name}\` (or \`null\`). Use \`?.\` and \`??\` to work with it.`); nit.sortText = '1' + t.name + '?'; items.push(nit);
+    }
+    return items;
+  }
+
+  // ------------------------------------------------------------------ named-init field completion
+  /** Walk backwards from `offset` looking for `Name {` that hasn't been closed yet. */
+  detectNamedInitFieldPosition(text, offset, prefix) {
+    // The cursor is on a field name only when the previous non-space char is `{` or `,`.
+    const stripped = prefix.replace(/\s+$/, '');
+    const last = stripped[stripped.length - 1];
+    if (last !== '{' && last !== ',') return null;
+    // Now scan back to the matching `{` to find the type name.
+    let depth = 1, i = offset - 1;
+    // Skip past the just-typed `{` or `,`.
+    while (i >= 0 && /\s/.test(text[i])) i--;
+    if (text[i] !== '{' && text[i] !== ',') return null;
+    if (text[i] === ',') {
+      // Walk back over an arbitrary number of `field: value` pairs to the `{`.
+      i--;
+      while (i >= 0) {
+        while (i >= 0 && /\s/.test(text[i])) i--;
+        if (text[i] !== '{') { /* skip */ }
+        // Find the matching `{` at depth 0.
+        let d = 0;
+        for (; i >= 0; i--) {
+          if (text[i] === '}') d++;
+          else if (text[i] === '{') { if (d === 0) break; d--; }
+        }
+        if (i < 0) return null;
+        break;
+      }
+    }
+    // `i` now points at the `{`. The type name should be just before it.
+    const braceAt = i;
+    let j = braceAt - 1;
+    while (j >= 0 && /\s/.test(text[j])) j--;
+    let end = j + 1;
+    while (j >= 0 && /[A-Za-z0-9_]/.test(text[j])) j--;
+    const start = j + 1;
+    if (end - start <= 0) return null;
+    const name = text.slice(start, end);
+    if (!/^[A-Z]/.test(name)) return null;
+    // Collect names already supplied.
+    const body = text.slice(braceAt + 1, offset);
+    const used = new Set();
+    const re = /([A-Za-z_]\w*)\s*:/g;
+    let m;
+    while ((m = re.exec(body))) used.add(m[1]);
+    return { typeName: name, used };
+  }
+
+  /** Completion items for fields of a struct/class that haven't been named yet in this initializer. */
+  namedInitFieldItems(an, info, offset) {
+    const type = an.env.types.get(info.typeName);
+    if (!type) return [];
+    const items = [];
+    for (const f of type.fields) {
+      if (info.used.has(f.name)) continue;
+      const it = new vscode.CompletionItem(f.name, K.Field);
+      it.detail = `${f.isVar ? 'var' : 'let'} ${f.name}: ${f.type}`;
+      it.documentation = describeSymbol(f);
+      // Insert as `name: $1` so the cursor lands on the value.
+      it.insertText = new vscode.SnippetString(`${f.name}: \${1:value}`);
+      it.sortText = '0' + f.name;
+      items.push(it);
     }
     return items;
   }
@@ -236,7 +327,7 @@ class CompletionProvider {
     // keywords
     const topKw = ['fn', 'struct', 'class', 'import', 'let', 'var', 'native'];
     const typeKw = ['var', 'let', 'fn', 'private'];
-    const stmtKw = ['let', 'var', 'if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'and', 'or', 'not', 'as'];
+    const stmtKw = ['let', 'var', 'if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'null', 'and', 'or', 'not', 'as'];
     const kws = ctx.kind === 'top' ? topKw : ctx.kind === 'type' ? typeKw : stmtKw;
     const templates = {
       if: 'if (${1:condition}) {\n\t$0\n}', while: 'while (${1:condition}) {\n\t$0\n}',
@@ -325,7 +416,7 @@ class CompletionProvider {
 
 function register(ctx, service) {
   const sel = { language: 'bytelite' };
-  ctx.subscriptions.push(vscode.languages.registerCompletionItemProvider(sel, new CompletionProvider(service), '.', '"', '/', ':', ' '));
+  ctx.subscriptions.push(vscode.languages.registerCompletionItemProvider(sel, new CompletionProvider(service), '.', '?', '"', '/', ':', ' '));
 }
 
 module.exports = { register, CompletionProvider };

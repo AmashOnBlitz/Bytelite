@@ -5,9 +5,9 @@
  */
 const { tokenize } = require('./lexer');
 
-const VALUE_END = new Set(['ident', 'int', 'float', 'string', 'strend', ')', ']', 'self', 'true', 'false', 'Int', 'Float', 'Bool', 'String', 'Void']);
+const VALUE_END = new Set(['ident', 'int', 'float', 'string', 'strend', ')', ']', 'self', 'true', 'false', 'null', 'Int', 'Float', 'Bool', 'String', 'Void']);
 const KW_SPACE_BEFORE_PAREN = new Set(['if', 'while', 'for', 'and', 'or', 'not', 'return', 'in', 'as', 'else']);
-const BINARY = new Set(['+', '-', '*', '/', '%', '=', '==', '!=', '<', '<=', '>', '>=', '+=', '-=', '*=', '/=', 'and', 'or', 'as', 'in', '->', '?']);
+const BINARY = new Set(['+', '-', '*', '/', '%', '=', '==', '!=', '<', '<=', '>', '>=', '+=', '-=', '*=', '/=', 'and', 'or', 'as', 'in', '->', '?', '??']);
 
 function format(text, opts = {}) {
   const indentUnit = opts.insertSpaces === false ? '\t' : ' '.repeat(opts.tabSize || 4);
@@ -105,7 +105,11 @@ function format(text, opts = {}) {
         parenDepth = Math.max(0, parenDepth - 1);
       } else if (effType === '{') depth++;
       else if (effType === '}') depth = Math.max(0, depth - 1);
-      else if (effType === '?') ternary++;
+      else if (effType === '?') {
+        // Only bump ternary counter if this `?` is the ternary operator, not the nullable type marker.
+        const prevNonComment = items.slice(0, idx).reverse().find((x) => !x.isComment);
+        if (!isTypeMarker(prevNonComment)) ternary++;
+      }
       else if (effType === ':' && ternary > 0 && prevIsTernaryColon(items, idx, ternary)) { ternary--; it.ternaryColon = true; }
 
       // unbraced body tracking
@@ -133,8 +137,8 @@ function format(text, opts = {}) {
     if (a.isComment) return a.type === 'lcomment' ? ' ' : ' ';
     if (b.type === 'lcomment' || b.type === 'bcomment') return ' ';
     const at = a.type === 'strstart' ? 'string' : a.type, t = bt;
-    if (t === ';' || t === ',' || t === ')' || t === ']' || t === '.' || t === '..') return t === ')' && at === '(' ? '' : '';
-    if (at === '.' || at === '..' || at === '(' || at === '[') return '';
+    if (t === ';' || t === ',' || t === ')' || t === ']' || t === '.' || t === '..' || t === '?.') return t === ')' && at === '(' ? '' : '';
+    if (at === '.' || at === '..' || at === '?.' || at === '(' || at === '[') return '';
     if (t === '++' || t === '--') return '';
     if (at === '{' && t === '}') return '';
     if (generic.has(b.start) || generic.has(a.start)) return '';
@@ -156,12 +160,34 @@ function format(text, opts = {}) {
       return ' ';
     }
     if (at === 'not') return ' ';
+    if (t === '??') return ' ';
+    if (at === '??') return ' ';
+    // Nullable type marker: `T?` has no space on either side, matching the language's syntax.
+    if (t === '?' && isTypeMarker(a)) return '';
+    if (at === '?' && isTypeMarker(items.find((x) => x.start === a.start - 1) || { type: '', value: '', start: a.start - 1 })) return '';
     return ' ';
   }
 
   function prevWasOperatorKw(a) { return a.type === 'ident' || a.type === ']'; }
   function ternaryColonAhead(b) { return ternary > 0 && inTernary(b); }
   function inTernary() { return ternary > 0; }
+  /** A `?` is the nullable type marker (not the ternary operator) when the token right before it
+   *  is a type-like token (primitive, uppercase identifier, or `]` for arrays). */
+  function isTypeMarker(a) {
+    if (!a) return false;
+    const at = a.type;
+    if (['Int', 'Float', 'Bool', 'String', 'Void'].includes(at)) return true;
+    if (at === ']') return true; // T[]?
+    if (at === 'ident' && /^[A-Z]/.test(a.value || '')) return true;
+    return false;
+  }
+  /** Heuristic: a `?` already classified as a type marker by `isTypeMarker` is NOT a ternary operator.
+   *  Used only to decide whether to swallow the space after it. */
+  function isTernaryQuestionMark(q) {
+    // If we're inside a ternary expression and this `?` was counted as one, treat it as ternary.
+    // (The state machine above only bumps `ternary` for non-type-marker `?`s, so this check is consistent.)
+    return false;
+  }
   function isUnary(minusItem) {
     // a '-' is unary when the token before it can't end a value
     const i = items.findIndex((x) => x.start === minusItem.start);
