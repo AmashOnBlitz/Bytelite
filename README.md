@@ -12,13 +12,13 @@ There are two ways to get Bytelite: download the installer, or build from source
 
 ### Option 1: Installer
 
-Download from the [v1.1.0 release](https://github.com/AmashOnBlitz/Bytelite/releases/tag/v1.1.0):
+Download from the [v1.1.1 release](https://github.com/AmashOnBlitz/Bytelite/releases/tag/v1.1.1):
 
 | Platform | File |
 |---|---|
 | Windows (Microsoft Store, recommended) | [Get it on the Microsoft Store](https://apps.microsoft.com/detail/9p7h92lsm99l?hl=en-US&gl=US) |
-| Windows (x64) | [Bytelite-1.1.0-Windows-setup.exe](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.0/Bytelite-1.1.0-Windows-setup.exe) |
-| macOS (Apple Silicon) | [Bytelite-1.1.0-macos-arm64.pkg](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.0/Bytelite-1.1.0-macos-arm64.pkg) |
+| Windows (x64) | [Bytelite-1.1.1-Windows-setup.exe](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.1/Bytelite-1.1.1-Windows-setup.exe) |
+| macOS (Apple Silicon) | [Bytelite-1.1.1-macos-arm64.pkg](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.1/Bytelite-1.1.1-macos-arm64.pkg) |
 | Linux | Coming soon |
 
 Run the file and follow the steps. On macOS, run `xcode-select --install` once if you don't have the Command Line Tools.
