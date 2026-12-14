@@ -33,6 +33,7 @@
 #include <clang/Lex/PreprocessorOptions.h>
 #include <llvm/Option/ArgList.h>
 #include <lld/Common/Driver.h>
+#include <cstdio>
 #include <cstdlib>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -241,6 +242,80 @@ namespace {
 				(sr / "crt" / "lib" / "x86_64").string() + ";" +
 				(sr / "sdk" / "lib" / "ucrt" / "x86_64").string() + ";" +
 				(sr / "sdk" / "lib" / "um" / "x86_64").string());
+	}
+#endif
+
+#ifdef __APPLE__
+	bool RunTool(const std::string& command, std::string& output)
+	{
+		FILE* pipe = popen((command + " 2>&1").c_str(), "r");
+		if (!pipe)
+			return false;
+
+		output.clear();
+		char buffer[512];
+		while (fgets(buffer, sizeof(buffer), pipe))
+			output += buffer;
+		const int status = pclose(pipe);
+
+		while (!output.empty() && output.back() == '\n')
+			output.pop_back();
+		return status == 0;
+	}
+
+	bool HasCxxHeaders(const std::filesystem::path& sdk)
+	{
+		std::error_code code;
+		return std::filesystem::exists(sdk / "usr" / "include" / "c++" / "v1" / "string", code);
+	}
+
+	std::string MacSdkHelp(const std::string& reason, const std::string& details)
+	{
+		std::string message = reason + "\n";
+		if (!details.empty())
+			message += "\n" + details + "\n";
+
+		message +=
+			"\nBytelite needs Apple's developer tools to build programs. Fix it with:\n"
+			"\n"
+			"  Without Xcode:   xcode-select --install\n"
+			"\n"
+			"  With Xcode:      sudo xcode-select -s /Applications/Xcode.app/Contents/Developer\n"
+			"                   sudo xcodebuild -license accept\n"
+			"                   sudo xcodebuild -runFirstLaunch\n"
+			"\n"
+			"Then run the build again.";
+		return message;
+	}
+
+	bool ApplyMacSdk(std::string& error)
+	{
+		const char* current = std::getenv("SDKROOT");
+		if (current && *current && HasCxxHeaders(current))
+			return true;
+
+		std::string output;
+		if (!RunTool("/usr/bin/xcode-select -p", output)) {
+			error = MacSdkHelp("Xcode command line tools are not set up", output);
+			return false;
+		}
+
+		if (!RunTool("/usr/bin/xcrun --sdk macosx --show-sdk-path", output)) {
+			const bool license = output.find("license") != std::string::npos;
+			error = MacSdkHelp(license
+							   ? "the Xcode license has not been accepted"
+							   : "the macOS SDK could not be located", output);
+			return false;
+		}
+
+		const std::string sdk = output.substr(output.find_last_of('\n') + 1);
+		if (!HasCxxHeaders(sdk)) {
+			error = MacSdkHelp("the macOS SDK at '" + sdk + "' has no C++ headers (broken or outdated install)", "");
+			return false;
+		}
+
+		setenv("SDKROOT", sdk.c_str(), 1);
+		return true;
 	}
 #endif
 
@@ -493,7 +568,8 @@ namespace {
 		if (flavor == "elf") {
 			linkArgStorage.push_back("-lstdc++");
 			linkArgStorage.push_back("-lm");
-		} else if (flavor == "macho") {
+		}
+		else if (flavor == "macho") {
 			linkArgStorage.push_back("-lc++");
 		}
 
@@ -526,7 +602,11 @@ bool Backend::Link(
 	std::string& error)
 {
 #ifdef _WIN32
-	void ApplyBundledSysroot();
+	ApplyBundledSysroot();
+#endif
+#ifdef __APPLE__
+	if (!ApplyMacSdk(error))
+		return false;
 #endif
 	std::filesystem::path runtimeLib = FindRuntimeLibrary();
 	if (runtimeLib.empty()) {
