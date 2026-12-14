@@ -1,0 +1,87 @@
+# =========================
+# Build outputs
+# =========================
+*.exe
+*.out
+*.obj
+*.o
+*.dll
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.idb
+*.pch
+*.tlog
+
+# =========================
+# Visual Studio
+# =========================
+.vs/
+Debug/
+Release/
+x64/
+*x64/
+x86/
+Win32/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.ipch
+enc_temp*/
+
+# =========================
+# VS Code
+# =========================
+.vscode/
+*.code-workspace
+
+# =========================
+# CMake 
+# =========================
+out/
+build/
+cmake-build-*/
+
+# =========================
+# OS junk
+# =========================
+Thumbs.db
+.DS_Store
+
+# =========================
+# Logs / temp
+# =========================
+*.log
+*.tmp
+
+# =========================
+# Project Maintenance
+# =========================
+BuildCollection/
+docs/
+*_ig.py
+*_ig.json
+
+# =========================
+# Ignore test folder
+# =========================
+#Tests/ 
+Test/
+
+# =========================
+# Ignore Git folder/files
+# =========================
+.gitignore
+# Installer build artifacts
+installer/sysroot/
+installer/output/
+installer/.xwin-cache/
+out/
+# Generated VS Code extension packages
+/vscode-extension/*.vsix
+
+# Older duplicated extension snapshot
+/vscode-extension/syntaxes/*
+!/vscode-extension/syntaxes/bytelite.tmLanguage.json
