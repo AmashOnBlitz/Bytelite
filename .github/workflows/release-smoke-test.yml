@@ -1,0 +1,277 @@
+name: Release smoke test
+
+# Downloads the LATEST published release and checks that what users actually download works on a clean machine:
+#   Windows Inno installer (.exe), Windows MSIX, macOS .pkg
+# No file names are hard-coded: assets are found by pattern, so version / name changes don't break it.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to test (empty = latest release)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 6 * * 1"   # weekly: catches runner-image / OS drift against the current release
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  resolve:
+    name: Find release assets
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      inno: ${{ steps.pick.outputs.inno }}
+      msix: ${{ steps.pick.outputs.msix }}
+      pkg_arm64: ${{ steps.pick.outputs.pkg_arm64 }}
+      pkg_x64: ${{ steps.pick.outputs.pkg_x64 }}
+    steps:
+      - id: pick
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag }}"
+          [ -z "$TAG" ] && [ "${{ github.event_name }}" = "release" ] && TAG="${{ github.event.release.tag_name }}"
+          if [ -z "$TAG" ]; then
+            TAG="$(gh release view -R "${{ github.repository }}" --json tagName -q .tagName)"
+          fi
+          echo "Testing release: $TAG"
+
+          # On a 'published' event the assets may still be uploading: wait until all three kinds show up (max ~15 min).
+          for i in $(seq 1 30); do
+            gh release view "$TAG" -R "${{ github.repository }}" --json assets -q '[.assets[].name]' > names.json
+            inno=$(jq -r '[.[] | select(test("\\.exe$";"i") and test("setup|install";"i") and (test("portable";"i")|not))] | first // ""' names.json)
+            msix=$(jq -r '[.[] | select(test("\\.msix(bundle)?$";"i"))] | sort_by(test("store";"i")) | first // ""' names.json)
+            parm=$(jq -r '[.[] | select(test("\\.pkg$";"i") and test("arm64|aarch64|apple";"i"))] | first // ""' names.json)
+            px64=$(jq -r '[.[] | select(test("\\.pkg$";"i") and test("x86_64|x64|amd64|intel";"i"))] | first // ""' names.json)
+            if [ -n "$inno" ] && [ -n "$msix" ] && [ -n "$parm" ]; then break; fi
+            [ "${{ github.event_name }}" = "release" ] || break
+            echo "assets not complete yet, waiting..."; sleep 30
+          done
+
+          echo "Assets:"; jq -r '.[]' names.json | sed 's/^/  /'
+          echo "inno=$inno / msix=$msix / pkg_arm64=$parm / pkg_x64=$px64"
+          {
+            echo "tag=$TAG"
+            echo "inno=$inno"
+            echo "msix=$msix"
+            echo "pkg_arm64=$parm"
+            echo "pkg_x64=$px64"
+          } >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------------------------------------
+  windows-inno:
+    name: Windows - Inno installer
+    needs: resolve
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Download installer
+        shell: pwsh
+        run: |
+          $name = '${{ needs.resolve.outputs.inno }}'
+          if (-not $name) { throw "No Inno installer (.exe with 'setup'/'install' in the name) in release ${{ needs.resolve.outputs.tag }}" }
+          gh release download '${{ needs.resolve.outputs.tag }}' -R '${{ github.repository }}' -p $name -D dl --clobber
+          Get-ChildItem dl | Format-Table Name, Length
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dl\*.exe | Select-Object -First 1).FullName
+          $log = "$env:RUNNER_TEMP\inno.log"
+          $p = Start-Process $setup -Wait -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER',
+              '/DIR=C:\bytevite-test', '/TASKS=addpath,assoc', "/LOG=$log")
+          if (Test-Path $log) { Get-Content $log -Tail 30 }
+          if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+          $exe = Get-ChildItem C:\bytevite-test\bin\*.exe | Select-Object -First 1
+          if (-not $exe) { throw "Install finished but there is no exe in C:\bytevite-test\bin" }
+          "BYT_EXE=$($exe.FullName)" | Add-Content $env:GITHUB_ENV
+      - name: Smoke test (no VC++ redist, no Visual Studio, scrubbed env)
+        shell: pwsh
+        run: ./.github/scripts/windows-smoke.ps1 -Exe $env:BYT_EXE -Label "Inno ${{ needs.resolve.outputs.tag }}"
+      - name: Installer log
+        if: failure()
+        shell: pwsh
+        run: if (Test-Path "$env:RUNNER_TEMP\inno.log") { Get-Content "$env:RUNNER_TEMP\inno.log" }
+
+  # ---------------------------------------------------------------------------------------------------------
+  windows-msix:
+    name: Windows - MSIX
+    needs: resolve
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Download MSIX
+        shell: pwsh
+        run: |
+          $name = '${{ needs.resolve.outputs.msix }}'
+          if (-not $name) { throw "No .msix in release ${{ needs.resolve.outputs.tag }}" }
+          gh release download '${{ needs.resolve.outputs.tag }}' -R '${{ github.repository }}' -p $name -D dl --clobber
+          Get-ChildItem dl | Format-Table Name, Length
+      - name: Re-sign with a throw-away cert and install
+        shell: pwsh
+        run: |
+          # The released MSIX is signed with a cert the runner doesn't trust (or is an unsigned Store package), so Windows
+          # would refuse to install it. We unpack it, repack it UNCHANGED, sign it with a throw-away cert whose subject
+          # equals the manifest Publisher, trust that cert and install. The payload under test is byte-for-byte the release's.
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          function Find-Tool($n) { (Get-ChildItem "$kits\*\x64\$n" | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1).FullName }
+          $makeappx = Find-Tool 'makeappx.exe'; $signtool = Find-Tool 'signtool.exe'
+          $msix = (Get-ChildItem dl\*.msix* | Select-Object -First 1).FullName
+
+          $x = 'C:\x'
+          & $makeappx unpack /p $msix /d $x /o /nv | Out-Null
+          if ($LASTEXITCODE) { throw "makeappx unpack failed" }
+          $m = [xml](Get-Content "$x\AppxManifest.xml" -Raw)
+          $id = $m.Package.Identity
+          $alias = [regex]::Match((Get-Content "$x\AppxManifest.xml" -Raw), 'Alias="([^"]+\.exe)"').Groups[1].Value
+          Write-Host "Package: $($id.Name) $($id.Version)  Publisher: $($id.Publisher)  Alias: $alias"
+          if ($m.Package.Dependencies.PackageDependency) {
+              Write-Host "Declared framework dependencies:"; $m.Package.Dependencies.PackageDependency | Format-Table Name, MinVersion
+          }
+
+          foreach ($f in 'AppxSignature.p7x', 'AppxBlockMap.xml', '[Content_Types].xml') { Remove-Item -LiteralPath "$x\$f" -Force -ErrorAction SilentlyContinue }
+          $re = 'C:\repacked.msix'
+          & $makeappx pack /d $x /p $re /o /nv | Out-Null
+          if ($LASTEXITCODE) { throw "makeappx pack failed" }
+
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $id.Publisher -KeyUsage DigitalSignature -FriendlyName 'smoke' `
+                    -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $pw = ConvertTo-SecureString 'smoke' -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath C:\smoke.pfx -Password $pw | Out-Null
+          Export-Certificate -Cert $cert -FilePath C:\smoke.cer | Out-Null
+          Import-Certificate -FilePath C:\smoke.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          & $signtool sign /fd SHA256 /f C:\smoke.pfx /p smoke $re
+          if ($LASTEXITCODE) { throw "signtool failed" }
+
+          Add-AppxPackage -Path $re -ErrorAction Stop      # fails here if a framework dependency is missing on a clean OS
+          $pkg = Get-AppxPackage -Name $id.Name
+          if (-not $pkg) { throw "Package did not register" }
+          Write-Host "Installed to $($pkg.InstallLocation)"
+
+          $aliasPath = "$env:LOCALAPPDATA\Microsoft\WindowsApps\$alias"
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $aliasPath); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $aliasPath)) { throw "Execution alias $alias was not created ($aliasPath)" }
+          "BYT_ALIAS=$aliasPath" | Add-Content $env:GITHUB_ENV
+          $scan = (Get-ChildItem "$x\bin\*.exe", "$x\*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          "BYT_SCAN=$scan" | Add-Content $env:GITHUB_ENV
+      - name: Smoke test (via the installed execution alias)
+        shell: pwsh
+        run: ./.github/scripts/windows-smoke.ps1 -Exe $env:BYT_ALIAS -ScanExe $env:BYT_SCAN -Label "MSIX ${{ needs.resolve.outputs.tag }}"
+
+  # ---------------------------------------------------------------------------------------------------------
+  macos:
+    name: macOS pkg (${{ matrix.arch }})
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64,  os: macos-latest,   required: true }
+          - { arch: x86_64, os: macos-15-intel, required: false }   # only runs if the release ships an Intel pkg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Pick + download pkg
+        id: dl
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" = arm64 ]; then NAME='${{ needs.resolve.outputs.pkg_arm64 }}'; else NAME='${{ needs.resolve.outputs.pkg_x64 }}'; fi
+          if [ -z "$NAME" ]; then
+            if [ "${{ matrix.required }}" = true ]; then echo "::error::No ${{ matrix.arch }} .pkg in release ${{ needs.resolve.outputs.tag }}"; exit 1; fi
+            echo "::notice::Release has no ${{ matrix.arch }} pkg - skipping"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          gh release download '${{ needs.resolve.outputs.tag }}' -R '${{ github.repository }}' -p "$NAME" -D dl --clobber
+          echo "pkg=$PWD/dl/$NAME" >> "$GITHUB_OUTPUT"
+          ls -lh dl
+
+      - name: Hide Homebrew (simulate a Mac without it)
+        if: steps.dl.outputs.skip != 'true'
+        run: |
+          # gh is not needed any more. If the package secretly links against Homebrew libs, loading them will now fail.
+          if [ -d /opt/homebrew ]; then sudo mv /opt/homebrew /opt/homebrew.hidden; fi
+          for d in Cellar opt Homebrew Caskroom; do [ -e /usr/local/$d ] && sudo mv /usr/local/$d /usr/local/$d.hidden || true; done
+          hash -r; command -v brew || echo "brew hidden"
+
+      - name: Install pkg
+        if: steps.dl.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          sudo installer -pkg "${{ steps.dl.outputs.pkg }}" -target / -verbose
+          test -x /usr/local/bytevite/bin/bytevite
+          test -e /usr/local/bin/bytevite
+          test -d /Applications/Bytevite.app
+
+      - name: Dependency check (otool + dyld)
+        if: steps.dl.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          bad=0
+          while IFS= read -r f; do
+            if file "$f" | grep -q 'Mach-O'; then
+              if otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -E '^/(opt/homebrew|usr/local/(opt|Cellar|lib))'; then
+                echo "::error::$f links against a Homebrew path"; bad=1
+              fi
+              # every @rpath dep must exist inside the install
+              for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep '^@rpath/' | sed 's|@rpath/||'); do
+                find /usr/local/bytevite -name "$dep" | grep -q . || { echo "::error::$f needs $dep which is not shipped"; bad=1; }
+              done
+            fi
+          done < <(find /usr/local/bytevite -type f)
+          [ $bad = 0 ]
+          echo "Libraries actually loaded at runtime:"
+          DYLD_PRINT_LIBRARIES=1 env -i PATH=/usr/bin:/bin /usr/local/bin/bytevite --version 2>&1 \
+            | grep -E 'dyld.*loaded:' | sed 's/.*loaded: //' | tee loaded.txt
+          if grep -vE '^(/usr/lib/|/System/|/usr/local/bytevite/|/Library/Apple/)' loaded.txt | grep .; then
+            echo "::error::loaded libraries from outside the system / the install"; exit 1
+          fi
+
+      - name: Smoke test (bare environment)
+        if: steps.dl.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          BYT="env -i HOME=$HOME TMPDIR=$RUNNER_TEMP PATH=/usr/bin:/bin /usr/local/bin/bytevite"
+          $BYT --version
+          $BYT --selftest | tail -3
+
+          W="$RUNNER_TEMP/smoke"; mkdir -p "$W"; cd "$W"
+          cat > smoke1.byt <<'B'
+          fn main() -> Int
+          {
+              print("Hello from the smoke test");
+              var result: Int = 10 + 20;
+              print("10 + 20 = ${result}");
+              return 0;
+          }
+          B
+          cat > smoke2.byt <<'B'
+          import "math";
+          import "prelude";
+
+          fn main() -> Int
+          {
+              var s = "hello";
+              print(s + " world");
+              print(math.sqrt(9.0));
+              print(toString(42));
+              return 0;
+          }
+          B
+          $BYT build smoke1.byt -o smoke1
+          $BYT build smoke2.byt -o smoke2
+          for p in smoke1 smoke2; do
+            if otool -L "./$p" | grep -E '/opt/homebrew|/usr/local'; then echo "::error::$p links against Homebrew"; exit 1; fi
+          done
+          env -i PATH=/usr/bin:/bin ./smoke1 | tee o1.txt; grep -q '10 + 20 = 30' o1.txt
+          env -i PATH=/usr/bin:/bin ./smoke2 | tee o2.txt; grep -q 'hello world' o2.txt
+          echo "macOS ${{ matrix.arch }} OK"

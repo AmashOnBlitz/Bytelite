@@ -2,7 +2,7 @@
   "name": "bytevite",
   "displayName": "ByteVite",
   "description": "Full language support for ByteVite (.byt): vibrant highlighting, IntelliSense, diagnostics, formatting, build & run.",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "publisher": "AmashShafiJami",
   "license": "MIT",
   "icon": "images/icon.png",
