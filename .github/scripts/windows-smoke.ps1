@@ -77,7 +77,8 @@ Write-Host "::group::[$Label] static import check"
 Assert-Imports $ScanExe "$Label bytevite.exe"
 Write-Host "::endgroup::"
 
-$work = Join-Path $env:RUNNER_TEMP ("smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$tmpRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+$work = Join-Path $tmpRoot ("smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory $work | Out-Null
 
 # dummy program 1: language core only (same shape as tests/installation/smoke-test.byt)
@@ -131,6 +132,14 @@ foreach ($c in $cases) {
     Write-Host $run.Out
     Write-Host "::endgroup::"
 }
+# negative control: a broken program MUST fail to compile, otherwise "build succeeded" above proves nothing
+Write-Host "::group::[$Label] negative control (invalid program must be rejected)"
+[IO.File]::WriteAllText("$work\bad.byt", 'fn main() -> Int { return ; ; ) }', [Text.UTF8Encoding]::new($false))
+$bad = Invoke-Scrubbed $Exe @('build', "$work\bad.byt", '-o', "$work\bad.exe") $work
+if ($bad.ExitCode -eq 0 -or (Test-Path "$work\bad.exe")) { throw "Compiler accepted an invalid program - the smoke test is not trustworthy" }
+Write-Host "Rejected as expected (exit $($bad.ExitCode))"
+Write-Host "::endgroup::"
+
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 Summary "- **$Label**: no VC++ redistributable imports, compiled and ran 2 dummy programs in a scrubbed environment"
 Write-Host "[$Label] PASS" -ForegroundColor Green

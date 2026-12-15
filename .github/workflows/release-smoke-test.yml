@@ -75,6 +75,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: .github/scripts
+      - name: Check smoke script is present
+        shell: pwsh
+        run: |
+          if (-not (Test-Path .github/scripts/windows-smoke.ps1)) { Get-ChildItem -Recurse | Select-Object -First 50 FullName; throw "windows-smoke.ps1 missing: it must be committed at .github/scripts/windows-smoke.ps1" }
       - name: Download installer
         shell: pwsh
         run: |
@@ -112,6 +116,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: .github/scripts
+      - name: Check smoke script is present
+        shell: pwsh
+        run: |
+          if (-not (Test-Path .github/scripts/windows-smoke.ps1)) { Get-ChildItem -Recurse | Select-Object -First 50 FullName; throw "windows-smoke.ps1 missing: it must be committed at .github/scripts/windows-smoke.ps1" }
       - name: Download MSIX
         shell: pwsh
         run: |
