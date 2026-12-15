@@ -213,8 +213,8 @@ void SemanticAnalyzer::DeclareFields()
 		for (const FieldInfo& field : type->fields) {
 			if (ContainsByValue(field.type, type)) {
 				Error(entry.first->line, entry.first->column,
-					  "struct '" + type->name + "' contains itself through field '" + field.name
-					  + "'; use a class for that");
+					  "Struct '" + type->name + "' contains itself through field '" + field.name
+					  + "'; use a Class for that");
 				break;
 			}
 		}
@@ -290,7 +290,7 @@ void SemanticAnalyzer::CheckClassInit()
 		}
 		if (!hasInit) {
 			Error(entry.first->line, entry.first->column,
-				  "class '" + type->name + "' must declare 'fn init(...)'");
+				  "Class '" + type->name + "' must declare 'fn init(...)'");
 		}
 	}
 }
@@ -452,7 +452,7 @@ bool SemanticAnalyzer::CheckOperatorDecl(
 
 	if (!hasUserType) {
 		Error(function.line, function.column,
-			  "at least one parameter of operator" + op + " must be a struct or class (Int + Int can't be redefined)");
+			  "at least one parameter of operator" + op + " must be a Struct or Class (Int + Int can't be redefined)");
 		return false;
 	}
 
@@ -1667,7 +1667,7 @@ const Type* SemanticAnalyzer::CheckConstructor(CallExpr& call, const Type* type,
 	if (inits.empty()) {
 		if (!call.args.empty()) {
 			Error(call.line, call.column,
-				  "class '" + type->name + "' has no 'fn init(...)' but got "
+				  "Class '" + type->name + "' has no 'fn init(...)' but got "
 				  + std::to_string(call.args.size()) + " argument(s)");
 		}
 		return type;
@@ -2278,7 +2278,7 @@ const Type* SemanticAnalyzer::CheckStructLiteral(StructLiteralExpr& sl)
 	if (IsError(structType)) return mTypes.Error();
 
 	if (!structType->IsUserType()) {
-		Error(sl.line, sl.column, "'" + sl.typeName + "' is not a struct or class");
+		Error(sl.line, sl.column, "'" + sl.typeName + "' is not a Struct or Class");
 		return mTypes.Error();
 	}
 
@@ -2290,7 +2290,7 @@ const Type* SemanticAnalyzer::CheckStructLiteral(StructLiteralExpr& sl)
 	std::set<std::string> seenFields;
 	for (NamedFieldInit& field : sl.fields) {
 		if (!seenFields.insert(field.name).second) {
-			Error(field.line, field.column, "duplicate field '" + field.name + "' in struct initialization");
+			Error(field.line, field.column, "duplicate field '" + field.name + "' in Struct initialization");
 			return mTypes.Error();
 		}
 
@@ -2331,7 +2331,7 @@ const Type* SemanticAnalyzer::CheckStructLiteral(StructLiteralExpr& sl)
 		if (!provided && field.type->kind != TypeKind::Nullable) {
 			if (structType->kind == TypeKind::Class) {
 				Error(sl.line, sl.column,
-					  "missing required field '" + field.name + "' in struct initialization");
+					  "missing required field '" + field.name + "' in Struct initialization");
 				return mTypes.Error();
 			}
 		}

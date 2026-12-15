@@ -283,7 +283,7 @@ ExpressionPointer Parser::Primary() {
 					fields.push_back({ std::string(fieldName.lexeme), std::move(value), fieldName.line, fieldName.column });
 				} while (MatchAny({ TokenType::Comma }));
 			}
-			Expect(TokenType::RBrace, "expected '}' after struct fields");
+			Expect(TokenType::RBrace, "expected '}' after Struct fields");
 			return std::make_unique<StructLiteralExpr>(name, std::move(fields), t.line, t.column);
 		}
 		return std::make_unique<IdentExpr>(name, t.line, t.column);
@@ -916,7 +916,7 @@ StatementPointer Parser::ParseTypeDecl()
 		try {
 			const bool isPrivate = MatchAny({ TokenType::KwPrivate });
 			if (Check(TokenType::KwFn)) {
-				if (!isClass) Fail(Current(), "structs cannot have methods; use a class");
+				if (!isClass) Fail(Current(), "Structs cannot have methods; use a Class");
 				StatementPointer m = ParseFunction();
 				static_cast<FunctionStatement*>(m.get())->isPrivate = isPrivate;
 				methods.push_back(std::move(m));

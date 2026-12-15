@@ -6,12 +6,12 @@ native fn print(value: int) -> void;
 native fn print(value: string) -> void;
 native fn input(prompt: string) -> string;
 
-struct Vec {
+Struct Vec {
     var x: float;
     var y: float = 0.5;
 }
 
-class Player {
+Class Player {
     var name: string;
     var score: int = 0;
     let id: int = 1;

@@ -1,4 +1,4 @@
-class Empty
+Class Empty
 {
         var x: Int;
 }

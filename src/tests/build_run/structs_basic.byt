@@ -1,4 +1,4 @@
-struct Point
+Struct Point
 {
         var x: Int;
         var y: Int;

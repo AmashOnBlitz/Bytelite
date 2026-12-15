@@ -24,7 +24,7 @@ fn main() -> Int {
     if (d != 100) { return 8; }
     
     // Null-aware access
-    struct P { var x: Int; }
+    Struct P { var x: Int; }
     var p: P = P(10);
     var px = p?.x;
     if (px != 10) { return 9; }
@@ -38,7 +38,7 @@ fn main() -> Int {
     if (z == null) { return 10; }
     
     // Struct with partial init (new feature)
-    struct Point { var x: Int; var y: Int; var z: Int; }
+    Struct Point { var x: Int; var y: Int; var z: Int; }
     var p1 = Point(1, 2);       // z defaults to null -> 0
     if (p1.x != 1 || p1.y != 2 || p1.z != 0) { return 11; }
     
@@ -49,7 +49,7 @@ fn main() -> Int {
     if (p3.x != 0 || p3.y != 0 || p3.z != 0) { return 13; }
     
     // With explicit types
-    struct TypedPoint { var x: Int; var y: Float; var z: Bool; }
+    Struct TypedPoint { var x: Int; var y: Float; var z: Bool; }
     var tp1 = TypedPoint(1);    // y=0.0, z=false
     if (tp1.x != 1 || tp1.y != 0.0 || tp1.z != false) { return 14; }
     

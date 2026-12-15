@@ -1,8 +1,8 @@
-struct Vec {
+Struct Vec {
     var x: float;
     var y: float = 0.5;
 }
-class Player {
+Class Player {
     var name: string;
     let id: int = 1;
     private var secret: int = 7;

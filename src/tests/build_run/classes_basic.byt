@@ -1,4 +1,4 @@
-class Player
+Class Player
 {
         var name: String;
         var score: Int;

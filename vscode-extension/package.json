@@ -873,7 +873,7 @@
     "themes": "node scripts/gen-themes.js",
     "test": "node test/run_all.js",
     "package": "npm run build",
-    "build": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository --out ./bytevite-1.5.2.vsix",
+    "build": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository --out ./bytevite-1.5.3.vsix",
     "install-ext": "code --install-extension bytevite-1.5.2.vsix --force"
   },
   "repository": {

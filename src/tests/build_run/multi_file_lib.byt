@@ -1,4 +1,4 @@
-class Counter
+Class Counter
 {
         var count: Int;
 

@@ -493,7 +493,7 @@ public:
 		: Expression(l, c), typeName(std::move(t)), fields(std::move(f)) {
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
-		std::string s = "(struct " + typeName;
+		std::string s = "(Struct " + typeName;
 		for (const auto& f : fields) s += " " + f.name + ":" + f.value->ToString();
 		return s + ")";
 	}
@@ -631,7 +631,7 @@ public:
 	{
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
-		std::string s = std::string(isClass ? "(class " : "(struct ") + name;
+		std::string s = std::string(isClass ? "(Class " : "(Struct ") + name;
 		for (const auto& f : fields) {
 			s += std::string(" (field ") + (f.isPrivate ? "private " : "") +
 				 (f.isMutable ? "var " : "let ") + f.name + ":" + f.typeName;
