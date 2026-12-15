@@ -1,7 +1,7 @@
 {
-  "name": "bytelite",
-  "displayName": "ByteLite",
-  "description": "Full language support for ByteLite (.byt): vibrant highlighting, IntelliSense, diagnostics, formatting, build & run.",
+  "name": "bytevite",
+  "displayName": "ByteVite",
+  "description": "Full language support for ByteVite (.byt): vibrant highlighting, IntelliSense, diagnostics, formatting, build & run.",
   "version": "1.5.2",
   "publisher": "AmashShafiJami",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "Themes"
   ],
   "keywords": [
-    "bytelite",
+    "bytevite",
     "byt",
     "compiler",
     "language"
@@ -25,26 +25,26 @@
   "main": "./extension.js",
   "activationEvents": [
     "onStartupFinished",
-    "onLanguage:bytelite",
+    "onLanguage:bytevite",
     "workspaceContains:**/*.byt"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Building and compiler diagnostics run the bytelite executable, which needs a trusted workspace.",
+      "description": "Building and compiler diagnostics run the bytevite executable, which needs a trusted workspace.",
       "restrictedConfigurations": [
-        "bytelite.compiler.path",
-        "bytelite.compiler.args"
+        "bytevite.compiler.path",
+        "bytevite.compiler.args"
       ]
     }
   },
   "contributes": {
     "languages": [
       {
-        "id": "bytelite",
+        "id": "bytevite",
         "aliases": [
-          "ByteLite",
-          "bytelite",
+          "ByteVite",
+          "bytevite",
           "byt"
         ],
         "extensions": [
@@ -59,42 +59,42 @@
     ],
     "grammars": [
       {
-        "language": "bytelite",
+        "language": "bytevite",
         "scopeName": "source.byt",
-        "path": "./syntaxes/bytelite.tmLanguage.json"
+        "path": "./syntaxes/bytevite.tmLanguage.json"
       }
     ],
     "snippets": [
       {
-        "language": "bytelite",
-        "path": "./snippets/bytelite.json"
+        "language": "bytevite",
+        "path": "./snippets/bytevite.json"
       }
     ],
     "themes": [
       {
-        "label": "ByteLite Neon",
+        "label": "ByteVite Neon",
         "uiTheme": "vs-dark",
-        "path": "./themes/bytelite-neon-color-theme.json"
+        "path": "./themes/bytevite-neon-color-theme.json"
       },
       {
-        "label": "ByteLite Midnight",
+        "label": "ByteVite Midnight",
         "uiTheme": "vs-dark",
-        "path": "./themes/bytelite-midnight-color-theme.json"
+        "path": "./themes/bytevite-midnight-color-theme.json"
       },
       {
-        "label": "ByteLite Daylight",
+        "label": "ByteVite Daylight",
         "uiTheme": "vs",
-        "path": "./themes/bytelite-daylight-color-theme.json"
+        "path": "./themes/bytevite-daylight-color-theme.json"
       },
       {
-        "label": "ByteLite Paper",
+        "label": "ByteVite Paper",
         "uiTheme": "vs",
-        "path": "./themes/bytelite-paper-color-theme.json"
+        "path": "./themes/bytevite-paper-color-theme.json"
       }
     ],
     "semanticTokenScopes": [
       {
-        "language": "bytelite",
+        "language": "bytevite",
         "scopes": {
           "namespace": [
             "entity.name.namespace.byt"
@@ -149,378 +149,378 @@
     ],
     "commands": [
       {
-        "command": "bytelite.menu",
+        "command": "bytevite.menu",
         "title": "Open Menu",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(rocket)"
       },
       {
-        "command": "bytelite.build",
+        "command": "bytevite.build",
         "title": "Build",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(tools)"
       },
       {
-        "command": "bytelite.buildRun",
+        "command": "bytevite.buildRun",
         "title": "Build & Run",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(play)"
       },
       {
-        "command": "bytelite.buildWith",
+        "command": "bytevite.buildWith",
         "title": "Build with Options…",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(settings-gear)"
       },
       {
-        "command": "bytelite.emitIr",
+        "command": "bytevite.emitIr",
         "title": "Emit LLVM IR",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(file-code)"
       },
       {
-        "command": "bytelite.dumpTokens",
+        "command": "bytevite.dumpTokens",
         "title": "Show Tokens (compiler --tokens)",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(symbol-keyword)"
       },
       {
-        "command": "bytelite.dumpAst",
+        "command": "bytevite.dumpAst",
         "title": "Show AST (compiler --ast)",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(type-hierarchy)"
       },
       {
-        "command": "bytelite.checkFile",
+        "command": "bytevite.checkFile",
         "title": "Check File with Compiler",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(check)"
       },
       {
-        "command": "bytelite.newFile",
+        "command": "bytevite.newFile",
         "title": "New File…",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(new-file)"
       },
       {
-        "command": "bytelite.insertImport",
+        "command": "bytevite.insertImport",
         "title": "Insert Import…",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(package)"
       },
       {
-        "command": "bytelite.organizeImports",
+        "command": "bytevite.organizeImports",
         "title": "Organize Imports",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(list-ordered)"
       },
       {
-        "command": "bytelite.selectPalette",
+        "command": "bytevite.selectPalette",
         "title": "Select Color Palette…",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(symbol-color)"
       },
       {
-        "command": "bytelite.customizeColors",
+        "command": "bytevite.customizeColors",
         "title": "Customize Colors…",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(paintcan)"
       },
       {
-        "command": "bytelite.resetColors",
+        "command": "bytevite.resetColors",
         "title": "Reset Colors to Palette",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(discard)"
       },
       {
-        "command": "bytelite.setCompilerPath",
+        "command": "bytevite.setCompilerPath",
         "title": "Set Compiler Path…",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(folder-opened)"
       },
       {
-        "command": "bytelite.openSpec",
+        "command": "bytevite.openSpec",
         "title": "Open Language Reference",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(book)"
       },
       {
-        "command": "bytelite.openWalkthrough",
+        "command": "bytevite.openWalkthrough",
         "title": "Get Started",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(mortar-board)"
       },
       {
-        "command": "bytelite.restart",
+        "command": "bytevite.restart",
         "title": "Restart Analysis",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(refresh)"
       },
       {
-        "command": "bytelite.refreshViews",
+        "command": "bytevite.refreshViews",
         "title": "Refresh",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(refresh)"
       },
       {
-        "command": "bytelite.libraryInsert",
+        "command": "bytevite.libraryInsert",
         "title": "Insert into Editor",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(add)"
       },
       {
-        "command": "bytelite.libraryCopy",
+        "command": "bytevite.libraryCopy",
         "title": "Copy Signature",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(copy)"
       },
       {
-        "command": "bytelite.showReferences",
+        "command": "bytevite.showReferences",
         "title": "Show References",
-        "category": "ByteLite"
+        "category": "ByteVite"
       },
       {
-        "command": "bytelite.menuPanel",
+        "command": "bytevite.menuPanel",
         "title": "Open Floating Menu",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(layout-panel)"
       },
       {
-        "command": "bytelite.menuQuickPick",
+        "command": "bytevite.menuQuickPick",
         "title": "Open Quick Menu",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(list-selection)"
       },
       {
-        "command": "bytelite.menuWindow",
+        "command": "bytevite.menuWindow",
         "title": "Open Menu in New Window",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(multiple-windows)"
       },
       {
-        "command": "bytelite.setFontSize",
+        "command": "bytevite.setFontSize",
         "title": "Set Editor Font Size…",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(text-size)"
       },
       {
-        "command": "bytelite.stop",
+        "command": "bytevite.stop",
         "title": "Stop Running Program",
-        "category": "ByteLite",
+        "category": "ByteVite",
         "icon": "$(debug-stop)"
       }
     ],
     "keybindings": [
       {
-        "command": "bytelite.buildRun",
+        "command": "bytevite.buildRun",
         "key": "ctrl+alt+r",
         "mac": "cmd+alt+r",
-        "when": "editorLangId == bytelite"
+        "when": "editorLangId == bytevite"
       },
       {
-        "command": "bytelite.build",
+        "command": "bytevite.build",
         "key": "ctrl+alt+b",
         "mac": "cmd+alt+b",
-        "when": "editorLangId == bytelite"
+        "when": "editorLangId == bytevite"
       },
       {
-        "command": "bytelite.menu",
+        "command": "bytevite.menu",
         "key": "ctrl+alt+m",
         "mac": "cmd+alt+m",
-        "when": "editorLangId == bytelite"
+        "when": "editorLangId == bytevite"
       },
       {
-        "command": "bytelite.stop",
+        "command": "bytevite.stop",
         "key": "ctrl+alt+.",
         "mac": "cmd+alt+.",
-        "when": "editorLangId == bytelite"
+        "when": "editorLangId == bytevite"
       }
     ],
     "menus": {
       "editor/title": [
         {
-          "command": "bytelite.buildRun",
-          "when": "resourceLangId == bytelite",
+          "command": "bytevite.buildRun",
+          "when": "resourceLangId == bytevite",
           "group": "navigation@1"
         },
         {
-          "command": "bytelite.build",
-          "when": "resourceLangId == bytelite",
+          "command": "bytevite.build",
+          "when": "resourceLangId == bytevite",
           "group": "navigation@2"
         },
         {
-          "command": "bytelite.menu",
-          "when": "resourceLangId == bytelite",
+          "command": "bytevite.menu",
+          "when": "resourceLangId == bytevite",
           "group": "navigation@3"
         }
       ],
       "editor/context": [
         {
-          "submenu": "bytelite.editorMenu",
-          "when": "editorLangId == bytelite",
-          "group": "9_bytelite"
+          "submenu": "bytevite.editorMenu",
+          "when": "editorLangId == bytevite",
+          "group": "9_bytevite"
         }
       ],
-      "bytelite.editorMenu": [
+      "bytevite.editorMenu": [
         {
-          "command": "bytelite.buildRun",
+          "command": "bytevite.buildRun",
           "group": "1_build@1"
         },
         {
-          "command": "bytelite.build",
+          "command": "bytevite.build",
           "group": "1_build@2"
         },
         {
-          "command": "bytelite.emitIr",
+          "command": "bytevite.emitIr",
           "group": "1_build@3"
         },
         {
-          "command": "bytelite.insertImport",
+          "command": "bytevite.insertImport",
           "group": "2_edit@1"
         },
         {
-          "command": "bytelite.organizeImports",
+          "command": "bytevite.organizeImports",
           "group": "2_edit@2"
         },
         {
-          "command": "bytelite.dumpTokens",
+          "command": "bytevite.dumpTokens",
           "group": "3_inspect@1"
         },
         {
-          "command": "bytelite.dumpAst",
+          "command": "bytevite.dumpAst",
           "group": "3_inspect@2"
         }
       ],
       "explorer/context": [
         {
-          "command": "bytelite.buildRun",
+          "command": "bytevite.buildRun",
           "when": "resourceExtname == .byt",
-          "group": "bytelite@1"
+          "group": "bytevite@1"
         },
         {
-          "command": "bytelite.build",
+          "command": "bytevite.build",
           "when": "resourceExtname == .byt",
-          "group": "bytelite@2"
+          "group": "bytevite@2"
         },
         {
-          "command": "bytelite.newFile",
+          "command": "bytevite.newFile",
           "when": "explorerResourceIsFolder",
-          "group": "bytelite@3"
+          "group": "bytevite@3"
         }
       ],
       "view/title": [
         {
-          "command": "bytelite.refreshViews",
-          "when": "view == bytelite.library || view == bytelite.project",
+          "command": "bytevite.refreshViews",
+          "when": "view == bytevite.library || view == bytevite.project",
           "group": "navigation"
         },
         {
-          "command": "bytelite.newFile",
-          "when": "view == bytelite.project",
+          "command": "bytevite.newFile",
+          "when": "view == bytevite.project",
           "group": "navigation"
         }
       ],
       "view/item/context": [
         {
-          "command": "bytelite.libraryInsert",
+          "command": "bytevite.libraryInsert",
           "when": "viewItem == libraryMember",
           "group": "inline"
         },
         {
-          "command": "bytelite.libraryCopy",
+          "command": "bytevite.libraryCopy",
           "when": "viewItem == libraryMember",
           "group": "inline"
         }
       ],
       "commandPalette": [
         {
-          "command": "bytelite.libraryInsert",
+          "command": "bytevite.libraryInsert",
           "when": "false"
         },
         {
-          "command": "bytelite.libraryCopy",
+          "command": "bytevite.libraryCopy",
           "when": "false"
         },
         {
-          "command": "bytelite.showReferences",
+          "command": "bytevite.showReferences",
           "when": "false"
         },
         {
-          "command": "bytelite.build",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.build",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.buildRun",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.buildRun",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.buildWith",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.buildWith",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.emitIr",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.emitIr",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.dumpTokens",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.dumpTokens",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.dumpAst",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.dumpAst",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.checkFile",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.checkFile",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.insertImport",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.insertImport",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.organizeImports",
-          "when": "editorLangId == bytelite"
+          "command": "bytevite.organizeImports",
+          "when": "editorLangId == bytevite"
         },
         {
-          "command": "bytelite.menuPanel",
+          "command": "bytevite.menuPanel",
           "when": "true"
         },
         {
-          "command": "bytelite.setFontSize",
+          "command": "bytevite.setFontSize",
           "when": "true"
         }
       ]
     },
     "submenus": [
       {
-        "id": "bytelite.editorMenu",
-        "label": "ByteLite"
+        "id": "bytevite.editorMenu",
+        "label": "ByteVite"
       }
     ],
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "bytelite",
-          "title": "ByteLite",
-          "icon": "media/bytelite.svg"
+          "id": "bytevite",
+          "title": "ByteVite",
+          "icon": "media/bytevite.svg"
         }
       ]
     },
     "views": {
-      "bytelite": [
+      "bytevite": [
         {
-          "id": "bytelite.home",
+          "id": "bytevite.home",
           "type": "webview",
           "name": "Home",
-          "icon": "media/bytelite.svg"
+          "icon": "media/bytevite.svg"
         },
         {
-          "id": "bytelite.project",
+          "id": "bytevite.project",
           "name": "Project Files",
           "icon": "$(files)"
         },
         {
-          "id": "bytelite.library",
+          "id": "bytevite.library",
           "name": "Standard Library",
           "icon": "$(library)"
         }
@@ -528,21 +528,21 @@
     },
     "viewsWelcome": [
       {
-        "view": "bytelite.project",
-        "contents": "No ByteLite files found in this workspace.\n[New ByteLite File](command:bytelite.newFile)",
+        "view": "bytevite.project",
+        "contents": "No ByteVite files found in this workspace.\n[New ByteVite File](command:bytevite.newFile)",
         "when": "workspaceFolderCount > 0"
       }
     ],
     "walkthroughs": [
       {
-        "id": "bytelite.start",
-        "title": "Get started with ByteLite",
+        "id": "bytevite.start",
+        "title": "Get started with ByteVite",
         "description": "Set up the compiler, write your first program and make the editor yours.",
         "steps": [
           {
             "id": "compiler",
             "title": "Connect the compiler",
-            "description": "Tell the extension where `bytelite` lives.\n[Set Compiler Path](command:bytelite.setCompilerPath)",
+            "description": "Tell the extension where `bytevite` lives.\n[Set Compiler Path](command:bytevite.setCompilerPath)",
             "media": {
               "markdown": "media/walkthrough/compiler.md"
             }
@@ -550,7 +550,7 @@
           {
             "id": "create",
             "title": "Create a program",
-            "description": "Start from a template.\n[New ByteLite File](command:bytelite.newFile)",
+            "description": "Start from a template.\n[New ByteVite File](command:bytevite.newFile)",
             "media": {
               "markdown": "media/walkthrough/create.md"
             }
@@ -558,7 +558,7 @@
           {
             "id": "build",
             "title": "Build and run",
-            "description": "Compile with real compiler diagnostics.\n[Build & Run](command:bytelite.buildRun)",
+            "description": "Compile with real compiler diagnostics.\n[Build & Run](command:bytevite.buildRun)",
             "media": {
               "markdown": "media/walkthrough/build.md"
             }
@@ -566,7 +566,7 @@
           {
             "id": "colors",
             "title": "Pick your colors",
-            "description": "Choose a vibrant palette.\n[Select Palette](command:bytelite.selectPalette)",
+            "description": "Choose a vibrant palette.\n[Select Palette](command:bytevite.selectPalette)",
             "media": {
               "markdown": "media/walkthrough/colors.md"
             }
@@ -576,7 +576,7 @@
     ],
     "taskDefinitions": [
       {
-        "type": "bytelite",
+        "type": "bytevite",
         "required": [
           "file"
         ],
@@ -612,9 +612,9 @@
     ],
     "problemMatchers": [
       {
-        "name": "bytelite",
-        "owner": "bytelite",
-        "source": "bytelite",
+        "name": "bytevite",
+        "owner": "bytevite",
+        "source": "bytevite",
         "fileLocation": [
           "autoDetect",
           "${workspaceFolder}"
@@ -631,15 +631,15 @@
       }
     ],
     "configuration": {
-      "title": "ByteLite",
+      "title": "ByteVite",
       "properties": {
-        "bytelite.compiler.path": {
+        "bytevite.compiler.path": {
           "type": "string",
-          "default": "bytelite",
+          "default": "bytevite",
           "scope": "machine-overridable",
-          "markdownDescription": "Path to the `bytelite` compiler executable. `bytelite` is looked up on your `PATH`."
+          "markdownDescription": "Path to the `bytevite` compiler executable. `bytevite` is looked up on your `PATH`."
         },
-        "bytelite.compiler.optimization": {
+        "bytevite.compiler.optimization": {
           "type": "string",
           "enum": [
             "O0",
@@ -650,32 +650,32 @@
           "default": "O2",
           "description": "Default optimization level for builds."
         },
-        "bytelite.compiler.debugInfo": {
+        "bytevite.compiler.debugInfo": {
           "type": "boolean",
           "default": false,
           "description": "Build with debug info (-g)."
         },
-        "bytelite.compiler.args": {
+        "bytevite.compiler.args": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
           "scope": "machine-overridable",
-          "description": "Extra arguments passed to `bytelite build`."
+          "description": "Extra arguments passed to `bytevite build`."
         },
-        "bytelite.compiler.installDir": {
+        "bytevite.compiler.installDir": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Folder searched for `import \"x.byt\"` after the file's own folder. Leave empty to use `share/bytelite` next to the compiler."
+          "markdownDescription": "Folder searched for `import \"x.byt\"` after the file's own folder. Leave empty to use `share/bytevite` next to the compiler."
         },
-        "bytelite.diagnostics.live": {
+        "bytevite.diagnostics.live": {
           "type": "boolean",
           "default": true,
           "description": "Check code as you type with the built-in analyzer."
         },
-        "bytelite.diagnostics.compiler": {
+        "bytevite.diagnostics.compiler": {
           "type": "string",
           "enum": [
             "onSave",
@@ -684,59 +684,59 @@
           "default": "onSave",
           "description": "Also run the real compiler when a file is saved."
         },
-        "bytelite.diagnostics.unusedHints": {
+        "bytevite.diagnostics.unusedHints": {
           "type": "boolean",
           "default": true,
           "description": "Fade out unused variables and imports."
         },
-        "bytelite.diagnostics.typeChecks": {
+        "bytevite.diagnostics.typeChecks": {
           "type": "boolean",
           "default": true,
           "description": "Report type mismatches and bad calls while typing."
         },
-        "bytelite.completion.autoImport": {
+        "bytevite.completion.autoImport": {
           "type": "boolean",
           "default": true,
           "description": "Suggest library functions that are not imported yet and add the import automatically."
         },
-        "bytelite.inlayHints.types": {
+        "bytevite.inlayHints.types": {
           "type": "boolean",
           "default": true,
           "description": "Show inferred types after `let`/`var` without an annotation."
         },
-        "bytelite.inlayHints.parameterNames": {
+        "bytevite.inlayHints.parameterNames": {
           "type": "boolean",
           "default": true,
           "description": "Show parameter names at call sites."
         },
-        "bytelite.codeLens.run": {
+        "bytevite.codeLens.run": {
           "type": "boolean",
           "default": true,
           "description": "Show Run / Build above `fn main`."
         },
-        "bytelite.codeLens.references": {
+        "bytevite.codeLens.references": {
           "type": "boolean",
           "default": true,
           "description": "Show reference counts above functions and types."
         },
-        "bytelite.format.maxBlankLines": {
+        "bytevite.format.maxBlankLines": {
           "type": "number",
           "default": 1,
           "minimum": 0,
           "maximum": 5,
           "description": "Maximum consecutive blank lines kept by the formatter."
         },
-        "bytelite.format.onType": {
+        "bytevite.format.onType": {
           "type": "boolean",
           "default": true,
           "description": "Reformat the current line as soon as you type `;` or `}`. Fixes spacing like `var pi:Int;` -> `var pi: Int;` and snaps misindented lines forward to the right depth."
         },
-        "bytelite.editor.smartIndentClick": {
+        "bytevite.editor.smartIndentClick": {
           "type": "boolean",
           "default": true,
           "description": "When you click in the leading whitespace of an indented line, place the caret at the first non-whitespace character instead of where you clicked."
         },
-        "bytelite.palette": {
+        "bytevite.palette": {
           "type": "string",
           "enum": [
             "neon",
@@ -755,28 +755,28 @@
             "Refined deep-navy night colors"
           ],
           "default": "candy",
-          "description": "Color palette for ByteLite code."
+          "description": "Color palette for ByteVite code."
         },
-        "bytelite.colors.apply": {
+        "bytevite.colors.apply": {
           "type": "boolean",
           "default": true,
-          "description": "Apply the ByteLite palette to .byt files (only the [bytelite] language scope is changed)."
+          "description": "Apply the ByteVite palette to .byt files (only the [bytevite] language scope is changed)."
         },
-        "bytelite.colors.overrides": {
+        "bytevite.colors.overrides": {
           "type": "object",
           "default": {},
-          "markdownDescription": "Per-category color overrides, e.g. `{ \"string\": \"#00FF99\" }`. Use **ByteLite: Customize Colors** for a picker.",
+          "markdownDescription": "Per-category color overrides, e.g. `{ \"string\": \"#00FF99\" }`. Use **ByteVite: Customize Colors** for a picker.",
           "additionalProperties": {
             "type": "string",
             "pattern": "^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$"
           }
         },
-        "bytelite.statusBar.enabled": {
+        "bytevite.statusBar.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show the ByteLite status bar item."
+          "description": "Show the ByteVite status bar item."
         },
-        "bytelite.menu.style": {
+        "bytevite.menu.style": {
           "type": "string",
           "enum": [
             "floating",
@@ -787,45 +787,45 @@
             "A quick-pick list at the top of the window"
           ],
           "default": "floating",
-          "description": "How the ByteLite menu opens (Ctrl+Alt+M, the status bar item)."
+          "description": "How the ByteVite menu opens (Ctrl+Alt+M, the status bar item)."
         },
-        "bytelite.menu.openInNewWindow": {
+        "bytevite.menu.openInNewWindow": {
           "type": "boolean",
           "default": false,
           "description": "Open the floating menu in its own window (VS Code 1.85+)."
         },
-        "bytelite.compiler.outputDir": {
+        "bytevite.compiler.outputDir": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
           "markdownDescription": "Folder for built executables. Empty means next to the source file."
         },
-        "bytelite.run.skipBuildIfFresh": {
+        "bytevite.run.skipBuildIfFresh": {
           "type": "boolean",
           "default": true,
           "description": "Build & Run reuses the existing executable when neither the source file nor its imports changed since the last build."
         },
-        "bytelite.run.clearTerminal": {
+        "bytevite.run.clearTerminal": {
           "type": "boolean",
           "default": true,
-          "description": "Clear the ByteLite terminal before each run so the output stays clean."
+          "description": "Clear the ByteVite terminal before each run so the output stays clean."
         },
-        "bytelite.menu.panelWidth": {
+        "bytevite.menu.panelWidth": {
           "type": "number",
           "default": 28,
           "minimum": 15,
           "maximum": 70,
           "description": "Width of the floating menu panel, as a percent of the editor area, when it opens beside your code."
         },
-        "bytelite.menu.openOnFileOpen": {
+        "bytevite.menu.openOnFileOpen": {
           "type": "boolean",
           "default": true,
-          "description": "Open the ByteLite menu panel automatically when a .byt file is active, and close it when you switch to another kind of file or no .byt file is open. Ignored when the menu style is Quick Pick."
+          "description": "Open the ByteVite menu panel automatically when a .byt file is active, and close it when you switch to another kind of file or no .byt file is open. Ignored when the menu style is Quick Pick."
         },
-        "bytelite.menu.suggest": {
+        "bytevite.menu.suggest": {
           "type": "boolean",
           "default": true,
-          "description": "Every few switches between .byt files, remind you that the ByteLite panel is available when it is closed."
+          "description": "Every few switches between .byt files, remind you that the ByteVite panel is available when it is closed."
         }
       }
     },
@@ -862,7 +862,7 @@
       }
     ],
     "configurationDefaults": {
-      "[bytelite]": {
+      "[bytevite]": {
         "editor.fontSize": 15,
         "editor.lineHeight": 1.6,
         "editor.formatOnType": true
@@ -873,12 +873,12 @@
     "themes": "node scripts/gen-themes.js",
     "test": "node test/run_all.js",
     "package": "npm run build",
-    "build": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository --out ./bytelite-1.5.2.vsix",
-    "install-ext": "code --install-extension bytelite-1.5.2.vsix --force"
+    "build": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository --out ./bytevite-1.5.2.vsix",
+    "install-ext": "code --install-extension bytevite-1.5.2.vsix --force"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/bytelite/bytelite-vscode"
+    "url": "https://github.com/bytevite/bytevite-vscode"
   },
   "devDependencies": {}
 }

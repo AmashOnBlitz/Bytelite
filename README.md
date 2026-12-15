@@ -1,4 +1,4 @@
-# Bytelite - A Small Programming Language Built in C++
+# Bytevite - A Small Programming Language Built in C++
 
 Language Design & Development: Amash Shafi Jami (AmashOnBlitz)  
 Visual Studio Extension: Aabis
@@ -8,17 +8,17 @@ Visual Studio Extension: Aabis
 
 ## Installation
 
-There are two ways to get Bytelite: download the installer, or build from source.
+There are two ways to get Bytevite: download the installer, or build from source.
 
 ### Option 1: Installer
 
-Download from the [v1.1.1 release](https://github.com/AmashOnBlitz/Bytelite/releases/tag/v1.1.1):
+Download from the [v1.1.1 release](https://github.com/AmashOnBlitz/Bytevite/releases/tag/v1.1.1):
 
 | Platform | File |
 |---|---|
 | Windows (Microsoft Store, recommended) | [Get it on the Microsoft Store](https://apps.microsoft.com/detail/9p7h92lsm99l?hl=en-US&gl=US) |
-| Windows (x64) | [Bytelite-1.1.1-Windows-setup.exe](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.1/Bytelite-1.1.1-Windows-setup.exe) |
-| macOS (Apple Silicon) | [Bytelite-1.1.1-macos-arm64.pkg](https://github.com/AmashOnBlitz/Bytelite/releases/download/v1.1.1/Bytelite-1.1.1-macos-arm64.pkg) |
+| Windows (x64) | [Bytevite-1.1.1-Windows-setup.exe](https://github.com/AmashOnBlitz/Bytevite/releases/download/v1.1.1/Bytevite-1.1.1-Windows-setup.exe) |
+| macOS (Apple Silicon) | [Bytevite-1.1.1-macos-arm64.pkg](https://github.com/AmashOnBlitz/Bytevite/releases/download/v1.1.1/Bytevite-1.1.1-macos-arm64.pkg) |
 | Linux | Coming soon |
 
 Run the file and follow the steps. On macOS, run `xcode-select --install` once if you don't have the Command Line Tools.
@@ -28,8 +28,8 @@ Run the file and follow the steps. On macOS, run `xcode-select --install` once i
 Get the source, then run all commands below from the repo root (the folder with `CMakeLists.txt`):
 
 ```
-git clone https://github.com/AmashOnBlitz/Bytelite.git
-cd Bytelite
+git clone https://github.com/AmashOnBlitz/Bytevite.git
+cd Bytevite
 ```
 
 #### Windows
@@ -56,7 +56,7 @@ cmake --preset x64-release
 cmake --build out\windows\build\x64-release
 cmake --install out\windows\build\x64-release
 ```
-The compiler is at `out\windows\install\x64-release\bin\bytelite.exe`.
+The compiler is at `out\windows\install\x64-release\bin\bytevite.exe`.
 
 #### macOS
 
@@ -68,7 +68,7 @@ From the repo root:
 chmod +x scripts/*.sh
 scripts/package_macos.sh
 ```
-The compiler is at `out/macos/stage/bytelite/bin/bytelite`.
+The compiler is at `out/macos/stage/bytevite/bin/bytevite`.
 
 #### Linux
 
@@ -77,5 +77,5 @@ Coming soon.
 ### Check it works
 
 ```
-bytelite --version
+bytevite --version
 ```

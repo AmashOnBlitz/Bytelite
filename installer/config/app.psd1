@@ -2,8 +2,8 @@
 # Store MSIX identity is configured separately.
 # Edit this file to bump a release - nothing else needs to change.
 @{
-    AppName     = 'Bytelite'
-    Version     = '1.1.1'  # x.y.z (MSIX becomes x.y.z.0)
+    AppName     = 'Bytevite'
+    Version     = '1.1.2'  # x.y.z (MSIX becomes x.y.z.0)
     Publisher   = 'Amash Shafi Jami' # Inno / development MSIX
-    Description = 'Bytelite is a small, statically typed language with C-style syntax and Swift-inspired declarations. Its bytelite compiler turns .byt source files into native executables using LLVM, with Clang and LLD built in.'
+    Description = 'Bytevite is a small, statically typed language with C-style syntax and Swift-inspired declarations. Its bytevite compiler turns .byt source files into native executables using LLVM, with Clang and LLD built in.'
 }

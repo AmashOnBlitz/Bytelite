@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Bytelite on macOS (Homebrew LLVM/LLD) and packages a self-contained tar.gz/zip.
+# Builds Bytevite on macOS (Homebrew LLVM/LLD) and packages a self-contained tar.gz/zip.
 # Usage: scripts/package_macos.sh
 set -eu
 
@@ -34,7 +34,7 @@ cmake --build "$BUILD" -j"$(sysctl -n hw.ncpu)"
 ctest --test-dir "$BUILD" --output-on-failure || echo "WARNING: some tests failed (continuing)"
 
 # --- Install into a staging dir ---
-STAGE="$ROOT/out/macos/stage/bytelite"
+STAGE="$ROOT/out/macos/stage/bytevite"
 rm -rf "$STAGE"
 cmake --install "$BUILD" --prefix "$STAGE"
 
@@ -49,7 +49,7 @@ resolve() {  # $1 = dep path as recorded in binary
     *) [ -f "$1" ] && echo "$1" ;;
   esac
 }
-QUEUE=("$STAGE/bin/bytelite"); i=0
+QUEUE=("$STAGE/bin/bytevite"); i=0
 while [ $i -lt ${#QUEUE[@]} ]; do
   f="${QUEUE[$i]}"; i=$((i+1))
   chmod u+w "$f"
@@ -67,7 +67,7 @@ while [ $i -lt ${#QUEUE[@]} ]; do
     [ "$dep" = "@rpath/$n" ] || install_name_tool -change "$dep" "@rpath/$n" "$f"
   done < <(otool -L "$f" | tail -n +2 | awk '{print $1}')
 done
-install_name_tool -add_rpath "@executable_path/../lib" "$STAGE/bin/bytelite" 2>/dev/null || true
+install_name_tool -add_rpath "@executable_path/../lib" "$STAGE/bin/bytevite" 2>/dev/null || true
 # strip rpaths pointing into Homebrew so nothing leaks from the build machine
 for f in "${QUEUE[@]}"; do
   otool -l "$f" | awk '/LC_RPATH/{r=1} r&&/path /{print $2; r=0}' | grep -E '^(/opt/homebrew|/usr/local)' | while read -r rp; do
@@ -78,12 +78,12 @@ done
 
 # --- Verify: no Homebrew references left, runs with a bare environment ---
 if otool -L "${QUEUE[@]}" | grep -E '/opt/homebrew|/usr/local'; then echo "ERROR: leftover Homebrew refs"; exit 1; fi
-env -i PATH=/usr/bin:/bin "$STAGE/bin/bytelite" --version
-env -i PATH=/usr/bin:/bin "$STAGE/bin/bytelite" --selftest | tail -3
+env -i PATH=/usr/bin:/bin "$STAGE/bin/bytevite" --version
+env -i PATH=/usr/bin:/bin "$STAGE/bin/bytevite" --selftest | tail -3
 
 # --- Package ---
 VER="$(sed -n 's/.*VERSION \([0-9.]*\)$/\1/p' CMakeLists.txt | head -1)"
-OUT="$ROOT/out/macos/Bytelite-${VER}-macos-$(uname -m)"
-tar -czf "$OUT.tar.gz" -C "$ROOT/out/macos/stage" bytelite
-(cd "$ROOT/out/macos/stage" && zip -qry "$OUT.zip" bytelite)
+OUT="$ROOT/out/macos/Bytevite-${VER}-macos-$(uname -m)"
+tar -czf "$OUT.tar.gz" -C "$ROOT/out/macos/stage" bytevite
+(cd "$ROOT/out/macos/stage" && zip -qry "$OUT.zip" bytevite)
 echo; echo "DONE:"; ls -lh "$OUT".*

@@ -60,7 +60,7 @@ class SmartEdit {
     if (this.service.cfg().get('editor.smartIndentClick') === false) return;
     // Only react to mouse clicks: keyboard and command moves would fight the user.
     if (e.kind !== vscode.TextEditorSelectionChangeKind.Mouse) return;
-    if (doc.languageId !== 'bytelite') return;
+    if (doc.languageId !== 'bytevite') return;
     const selections = e.selections;
     if (!selections || selections.length !== 1) return;
     const sel = selections[0];

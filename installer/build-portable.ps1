@@ -1,13 +1,14 @@
 <#
- Builds a portable (no installer) Bytelite zip for Windows x64.
- Result: installer\output\Bytelite-<version>-windows-x64-portable.zip
- Users just unzip anywhere and run bin\bytelite.exe (no Visual Studio needed).
+ Builds a portable (no installer) Bytevite zip for Windows x64.
+ Result: installer\output\Bytevite-<version>-windows-x64-portable.zip
+ Users just unzip anywhere and run bin\bytevite.exe (no Visual Studio needed).
      powershell -ExecutionPolicy Bypass -File installer\build-portable.ps1
  Options: -SkipBuild (reuse existing install dir)
 #>
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+. "$here\package-common.ps1"
 $root = Split-Path $here -Parent
 Set-Location $root
 
@@ -31,26 +32,28 @@ if (-not $SkipBuild) {
     cmake --build "$root\out\windows\build\x64-release";         if ($LASTEXITCODE) { throw "build failed" }
     cmake --install "$root\out\windows\build\x64-release";       if ($LASTEXITCODE) { throw "install failed" }
 }
-if (-not (Test-Path "$inst\bin\bytelite.exe")) { throw "bytelite.exe missing from install dir" }
+if (-not (Test-Path "$inst\bin\bytevite.exe")) { throw "bytevite.exe missing from install dir" }
 
 # Sysroot (MSVC CRT + Windows SDK), one-time
 if (-not (Test-Path "$here\sysroot\crt\include\vector")) { & "$here\prepare-sysroot-from-vs.ps1" }
 
-# Stage: bin\ lib\ share\ (+ share\bytelite\sysroot) - same layout the installer uses
+# Stage: bin\ lib\ share\ (+ share\bytevite\sysroot) - same layout the installer uses
 $ver   = (Select-String -Path "$root\CMakeLists.txt" -Pattern 'VERSION\s+([0-9.]+)').Matches[0].Groups[1].Value
-$stage = "$here\output\portable\Bytelite"
+$stage = "$here\output\portable\Bytevite"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
-foreach ($d in 'bin','lib','share') { robocopy "$inst\$d" "$stage\$d" /E /NFL /NDL /NJH /NJS /NP | Out-Null }
-robocopy "$here\sysroot" "$stage\share\bytelite\sysroot" /E /NFL /NDL /NJH /NJS /NP | Out-Null
-$global:LASTEXITCODE = 0
+Copy-Payload $inst "$here\sysroot" $stage
+Optimize-Payload $stage
+Assert-Payload $stage
 Copy-Item "$here\LICENSE" $stage
 
-# Smoke test
-& "$stage\bin\bytelite.exe" --version
+# Smoke test: build AND run a program with a clean environment (not just --version)
+$stagedExe = (Get-ChildItem "$stage\bin\*.exe" | Select-Object -First 1).FullName
+& $stagedExe --version
 if ($LASTEXITCODE) { throw "portable build failed to run" }
+Test-PayloadBuild $stage
 
-$zip = "$here\output\Bytelite-$ver-windows-x64-portable.zip"
+$zip = "$here\output\Bytevite-$ver-windows-x64-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive -Path $stage -DestinationPath $zip
 Write-Host "`nDone: $zip" -ForegroundColor Green

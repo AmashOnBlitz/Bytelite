@@ -98,10 +98,10 @@ class LibraryTree {
 function register(ctx, service) {
   const project = new ProjectTree(service), library = new LibraryTree();
   ctx.subscriptions.push(
-    vscode.window.createTreeView('bytelite.project', { treeDataProvider: project, showCollapseAll: true }),
-    vscode.window.createTreeView('bytelite.library', { treeDataProvider: library, showCollapseAll: true }),
+    vscode.window.createTreeView('bytevite.project', { treeDataProvider: project, showCollapseAll: true }),
+    vscode.window.createTreeView('bytevite.library', { treeDataProvider: library, showCollapseAll: true }),
     service.onFilesChanged(() => project.refresh()),
-    vscode.workspace.onDidSaveTextDocument((d) => { if (d.languageId === 'bytelite') project.refresh(); }),
+    vscode.workspace.onDidSaveTextDocument((d) => { if (d.languageId === 'bytevite') project.refresh(); }),
   );
   return { project, library };
 }

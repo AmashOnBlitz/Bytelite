@@ -133,7 +133,7 @@ class CompletionProvider {
     }
     for (const f of this.bytFilesNear(doc, an)) {
       const it = new vscode.CompletionItem({ label: f.rel, description: f.origin === 'install' ? 'install dir' : 'file' }, K.File);
-      it.detail = f.origin === 'install' ? 'ByteLite install directory' : 'ByteLite file in your project';
+      it.detail = f.origin === 'install' ? 'ByteVite install directory' : 'ByteVite file in your project';
       it.documentation = md(`\`${f.file}\``);
       it.range = range; it.insertText = f.rel; it.filterText = f.rel;
       it.sortText = (already.has(f.rel) ? '9' : '1') + f.rel;
@@ -339,7 +339,7 @@ class CompletionProvider {
       const d = KEYWORDS[k];
       const it = new vscode.CompletionItem(k, K.Keyword);
       it.detail = d ? d.detail : 'keyword';
-      it.documentation = d ? md(`${d.doc}${d.example ? '\n\n```bytelite\n' + d.example + '\n```' : ''}`) : undefined;
+      it.documentation = d ? md(`${d.doc}${d.example ? '\n\n```bytevite\n' + d.example + '\n```' : ''}`) : undefined;
       if (templates[k]) it.insertText = new vscode.SnippetString(templates[k]);
       it.sortText = '6' + k;
       push(it, 'kw:' + k);
@@ -415,7 +415,7 @@ class CompletionProvider {
 }
 
 function register(ctx, service) {
-  const sel = { language: 'bytelite' };
+  const sel = { language: 'bytevite' };
   ctx.subscriptions.push(vscode.languages.registerCompletionItemProvider(sel, new CompletionProvider(service), '.', '?', '"', '/', ':', ' '));
 }
 

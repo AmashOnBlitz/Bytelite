@@ -15,12 +15,12 @@ function register(ctx, { service, diagnostics, output, views }) {
 
   const need = (arg) => {
     const doc = targetDoc(arg);
-    if (!doc) vscode.window.showInformationMessage('Open a ByteLite (.byt) file first.');
+    if (!doc) vscode.window.showInformationMessage('Open a ByteVite (.byt) file first.');
     return doc;
   };
   const trusted = () => {
     if (vscode.workspace.isTrusted) return true;
-    vscode.window.showWarningMessage('Trust this workspace to run the ByteLite compiler.');
+    vscode.window.showWarningMessage('Trust this workspace to run the ByteVite compiler.');
     return false;
   };
   const show = (text, language) => vscode.workspace.openTextDocument({ content: text, language }).then((d) => vscode.window.showTextDocument(d, { preview: false, viewColumn: state.panelColumn || vscode.ViewColumn.Beside }));
@@ -42,8 +42,8 @@ function register(ctx, { service, diagnostics, output, views }) {
   }
   /** Runs the executable in one long-lived terminal: no task wrapper, no "press any key to close". */
   function runInTerminal(exe, cwd) {
-    if (!runTerminal || runTerminal.exitStatus !== undefined) runTerminal = vscode.window.terminals.find((t) => t.name === 'ByteLite Run' && t.exitStatus === undefined) || null;
-    if (!runTerminal) runTerminal = vscode.window.createTerminal({ name: 'ByteLite Run', cwd });
+    if (!runTerminal || runTerminal.exitStatus !== undefined) runTerminal = vscode.window.terminals.find((t) => t.name === 'ByteVite Run' && t.exitStatus === undefined) || null;
+    if (!runTerminal) runTerminal = vscode.window.createTerminal({ name: 'ByteVite Run', cwd });
     runTerminal.show(true);
     runTerminal.sendText(runCommandLine(exe, service.cfg().get('run.clearTerminal')), true);
   }
@@ -79,17 +79,17 @@ function register(ctx, { service, diagnostics, output, views }) {
     });
     output.appendLine(`$ ${service.compilerPath()} ${args.join(' ')}`);
     const t0 = Date.now();
-    const res = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `ByteLite: building ${path.basename(file)}…` },
+    const res = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `ByteVite: building ${path.basename(file)}…` },
       () => compiler.run(service.compilerPath(), args, { cwd: path.dirname(file), timeout: 120000 }));
     state.lastBuild = { file: path.basename(file), ok: res.code === 0 && !res.error, ms: Date.now() - t0 };
     state.buildEvent.fire();
     if (res.stdout) output.appendLine(res.stdout);
     if (res.stderr) output.appendLine(res.stderr);
-    if (res.error) { vscode.window.showErrorMessage(`ByteLite: ${res.error}`, 'Set Compiler Path').then((c) => c && vscode.commands.executeCommand('bytelite.setCompilerPath')); return res; }
+    if (res.error) { vscode.window.showErrorMessage(`ByteVite: ${res.error}`, 'Set Compiler Path').then((c) => c && vscode.commands.executeCommand('bytevite.setCompilerPath')); return res; }
     const shown = diagnostics.publish(doc, res);
     if (res.code !== 0) {
       const n = Math.max(shown.length, res.diagnostics.length);
-      vscode.window.showErrorMessage(`ByteLite: build failed${n ? ` (${n} problem${n === 1 ? '' : 's'})` : ''}`, 'Show Problems').then((c) => c && vscode.commands.executeCommand('workbench.actions.view.problems'));
+      vscode.window.showErrorMessage(`ByteVite: build failed${n ? ` (${n} problem${n === 1 ? '' : 's'})` : ''}`, 'Show Problems').then((c) => c && vscode.commands.executeCommand('workbench.actions.view.problems'));
       return res;
     }
     vscode.window.setStatusBarMessage(`$(check) Built ${path.basename(out)}`, 4000);
@@ -99,13 +99,13 @@ function register(ctx, { service, diagnostics, output, views }) {
     return res;
   }
 
-  reg('bytelite.build', (a) => build(a));
-  reg('bytelite.stop', () => {
+  reg('bytevite.build', (a) => build(a));
+  reg('bytevite.stop', () => {
     if (runTerminal && runTerminal.exitStatus === undefined) { runTerminal.sendText('\x03', false); runTerminal.show(true); vscode.window.setStatusBarMessage('$(debug-stop) Sent Ctrl+C to the running program', 2500); }
     else vscode.window.showInformationMessage('Nothing is running.');
   });
-  reg('bytelite.buildRun', (a) => build(a, { run: true }));
-  reg('bytelite.buildWith', async (a) => {
+  reg('bytevite.buildRun', (a) => build(a, { run: true }));
+  reg('bytevite.buildWith', async (a) => {
     const cfg = service.cfg();
     const opt = await vscode.window.showQuickPick(
       ['O0', 'O1', 'O2', 'O3'].map((o) => ({ label: o, description: { O0: 'no optimization', O1: 'basic', O2: 'full (default)', O3: 'aggressive' }[o], picked: o === cfg.get('compiler.optimization') })),
@@ -125,35 +125,35 @@ function register(ctx, { service, diagnostics, output, views }) {
     const args = ['build', doc.uri.fsPath, ...extra];
     output.appendLine(`$ ${service.compilerPath()} ${args.join(' ')}`);
     const res = await compiler.run(service.compilerPath(), args, { cwd: path.dirname(doc.uri.fsPath) });
-    if (res.error) { vscode.window.showErrorMessage(`ByteLite: ${res.error}`); return; }
+    if (res.error) { vscode.window.showErrorMessage(`ByteVite: ${res.error}`); return; }
     const hasDiag = diagnostics.publish(doc, res).length > 0;
     const text = res.stdout || res.stderr;
     if (!text.trim()) { vscode.window.showInformationMessage(`${title}: the compiler printed nothing.`); return; }
     if (res.code !== 0 && hasDiag) vscode.window.showWarningMessage(`${title}: the compiler reported problems — see the Problems panel.`);
     await show(text, language);
   }
-  reg('bytelite.emitIr', (a) => dump(a, ['--emit-ir'], 'llvm', 'Emit IR'));
-  reg('bytelite.dumpTokens', (a) => dump(a, ['--tokens'], 'plaintext', 'Tokens'));
-  reg('bytelite.dumpAst', (a) => dump(a, ['--ast'], 'plaintext', 'AST'));
+  reg('bytevite.emitIr', (a) => dump(a, ['--emit-ir'], 'llvm', 'Emit IR'));
+  reg('bytevite.dumpTokens', (a) => dump(a, ['--tokens'], 'plaintext', 'Tokens'));
+  reg('bytevite.dumpAst', (a) => dump(a, ['--ast'], 'plaintext', 'AST'));
 
-  reg('bytelite.checkFile', async (a) => {
+  reg('bytevite.checkFile', async (a) => {
     const doc = need(a);
     if (!doc || !trusted()) return;
     if (doc.isDirty) await doc.save();
     const res = await diagnostics.runCompiler(doc);
-    if (res.error) { vscode.window.showErrorMessage(`ByteLite: ${res.error}`); return; }
+    if (res.error) { vscode.window.showErrorMessage(`ByteVite: ${res.error}`); return; }
     const n = res.diagnostics.length;
-    if (res.code === 0 && !n) vscode.window.showInformationMessage('ByteLite: the compiler found no problems.');
-    else vscode.window.showWarningMessage(`ByteLite: the compiler reported ${n} problem${n === 1 ? '' : 's'}.`, 'Show Problems').then((c) => c && vscode.commands.executeCommand('workbench.actions.view.problems'));
+    if (res.code === 0 && !n) vscode.window.showInformationMessage('ByteVite: the compiler found no problems.');
+    else vscode.window.showWarningMessage(`ByteVite: the compiler reported ${n} problem${n === 1 ? '' : 's'}.`, 'Show Problems').then((c) => c && vscode.commands.executeCommand('workbench.actions.view.problems'));
   });
 
   // ------------------------------------------------------------ files and imports
-  reg('bytelite.newFile', async (arg) => {
+  reg('bytevite.newFile', async (arg) => {
     let dir = null;
     if (arg && arg.fsPath) { try { const st = await vscode.workspace.fs.stat(arg); dir = st.type & vscode.FileType.Directory ? arg.fsPath : path.dirname(arg.fsPath); } catch { dir = null; } }
     if (!dir) { const d = targetDoc(); dir = d ? path.dirname(d.uri.fsPath) : (vscode.workspace.workspaceFolders || [])[0] && vscode.workspace.workspaceFolders[0].uri.fsPath; }
     if (!dir) { vscode.window.showInformationMessage('Open a folder first.'); return; }
-    let name = await vscode.window.showInputBox({ title: 'New ByteLite file', prompt: `Created in ${dir}`, value: 'main.byt', valueSelection: [0, 4], validateInput: (v) => (/^[^\\/:*?"<>|]+$/.test(v.trim()) ? null : 'Not a valid file name') });
+    let name = await vscode.window.showInputBox({ title: 'New ByteVite file', prompt: `Created in ${dir}`, value: 'main.byt', valueSelection: [0, 4], validateInput: (v) => (/^[^\\/:*?"<>|]+$/.test(v.trim()) ? null : 'Not a valid file name') });
     if (!name) return;
     name = name.trim(); if (!name.endsWith('.byt')) name += '.byt';
     const tpl = await vscode.window.showQuickPick(Object.keys(TEMPLATES), { title: 'Template' });
@@ -165,7 +165,7 @@ function register(ctx, { service, diagnostics, output, views }) {
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
   });
 
-  reg('bytelite.insertImport', async (a) => {
+  reg('bytevite.insertImport', async (a) => {
     const doc = need(a);
     if (!doc) return;
     const an = service.analysis(doc);
@@ -183,7 +183,7 @@ function register(ctx, { service, diagnostics, output, views }) {
     await vscode.workspace.applyEdit(edit);
   });
 
-  reg('bytelite.organizeImports', async (a) => {
+  reg('bytevite.organizeImports', async (a) => {
     const doc = need(a);
     if (!doc) return;
     const e = organizeEdits(doc, service.analysis(doc));
@@ -193,54 +193,54 @@ function register(ctx, { service, diagnostics, output, views }) {
   });
 
   // ------------------------------------------------------------ colors
-  reg('bytelite.setFontSize', async () => {
+  reg('bytevite.setFontSize', async () => {
     const cfg = vscode.workspace.getConfiguration();
-    const cur = (cfg.get('[bytelite]') || {})['editor.fontSize'] || 15;
-    const v = await vscode.window.showInputBox({ title: 'ByteLite editor font size', value: String(cur), prompt: 'Size in pixels (8–40). Applies to .byt files only.', validateInput: (t) => (/^\d+$/.test(t) && +t >= 8 && +t <= 40 ? null : 'Enter a number between 8 and 40') });
+    const cur = (cfg.get('[bytevite]') || {})['editor.fontSize'] || 15;
+    const v = await vscode.window.showInputBox({ title: 'ByteVite editor font size', value: String(cur), prompt: 'Size in pixels (8–40). Applies to .byt files only.', validateInput: (t) => (/^\d+$/.test(t) && +t >= 8 && +t <= 40 ? null : 'Enter a number between 8 and 40') });
     if (!v) return;
-    await cfg.update('[bytelite]', Object.assign({}, cfg.get('[bytelite]'), { 'editor.fontSize': +v }), vscode.ConfigurationTarget.Global);
+    await cfg.update('[bytevite]', Object.assign({}, cfg.get('[bytevite]'), { 'editor.fontSize': +v }), vscode.ConfigurationTarget.Global);
   });
-  reg('bytelite.selectPalette', () => colors.selectPalette());
-  reg('bytelite.customizeColors', () => colors.customizeColors());
-  reg('bytelite.resetColors', () => colors.resetColors());
+  reg('bytevite.selectPalette', () => colors.selectPalette());
+  reg('bytevite.customizeColors', () => colors.customizeColors());
+  reg('bytevite.resetColors', () => colors.resetColors());
 
   // ------------------------------------------------------------ setup
-  reg('bytelite.setCompilerPath', async () => {
+  reg('bytevite.setCompilerPath', async () => {
     const how = await vscode.window.showQuickPick([
-      { label: '$(folder-opened) Browse…', id: 'browse' }, { label: '$(edit) Type a path or command', id: 'type' }, { label: '$(search) Use "bytelite" from PATH', id: 'path' },
-    ], { title: 'ByteLite compiler' });
+      { label: '$(folder-opened) Browse…', id: 'browse' }, { label: '$(edit) Type a path or command', id: 'type' }, { label: '$(search) Use "bytevite" from PATH', id: 'path' },
+    ], { title: 'ByteVite compiler' });
     if (!how) return;
     let value;
-    if (how.id === 'path') value = 'bytelite';
-    else if (how.id === 'type') value = await vscode.window.showInputBox({ title: 'Compiler path', value: service.compilerPath(), prompt: 'Full path to the bytelite executable' });
-    else { const r = await vscode.window.showOpenDialog({ canSelectMany: false, title: 'Select the bytelite executable' }); value = r && r[0] && r[0].fsPath; }
+    if (how.id === 'path') value = 'bytevite';
+    else if (how.id === 'type') value = await vscode.window.showInputBox({ title: 'Compiler path', value: service.compilerPath(), prompt: 'Full path to the bytevite executable' });
+    else { const r = await vscode.window.showOpenDialog({ canSelectMany: false, title: 'Select the bytevite executable' }); value = r && r[0] && r[0].fsPath; }
     if (!value) return;
     await service.cfg().update('compiler.path', value, vscode.ConfigurationTarget.Global);
     const res = await compiler.run(value, [], { timeout: 8000 });
     if (res.error) vscode.window.showWarningMessage(`Saved, but: ${res.error}`);
-    else vscode.window.showInformationMessage(`ByteLite compiler set to ${value}`);
+    else vscode.window.showInformationMessage(`ByteVite compiler set to ${value}`);
     service.invalidate();
     diagnostics.recheckAll();
   });
 
-  reg('bytelite.openSpec', async () => {
+  reg('bytevite.openSpec', async () => {
     const uri = vscode.Uri.file(path.join(ctx.extensionPath, LINKS.spec));
     await vscode.commands.executeCommand('markdown.showPreview', uri);
   });
-  reg('bytelite.openWalkthrough', () => vscode.commands.executeCommand('workbench.action.openWalkthrough', 'bytelite.bytelite#bytelite.start', false));
+  reg('bytevite.openWalkthrough', () => vscode.commands.executeCommand('workbench.action.openWalkthrough', 'bytevite.bytevite#bytevite.start', false));
 
-  reg('bytelite.restart', async () => {
+  reg('bytevite.restart', async () => {
     service.invalidate();
     await service.scan();
     diagnostics.recheckAll();
     if (views) { views.project.refresh(); views.library.refresh(); }
-    vscode.window.setStatusBarMessage('ByteLite analysis restarted', 2500);
+    vscode.window.setStatusBarMessage('ByteVite analysis restarted', 2500);
   });
-  reg('bytelite.refreshViews', async () => { await service.scan(); if (views) { views.project.refresh(); views.library.refresh(); } });
+  reg('bytevite.refreshViews', async () => { await service.scan(); if (views) { views.project.refresh(); views.library.refresh(); } });
 
-  reg('bytelite.libraryInsert', async (item) => {
+  reg('bytevite.libraryInsert', async (item) => {
     const ed = vscode.window.activeTextEditor || null;
-    if (!item || !ed) { vscode.window.showInformationMessage('Open a ByteLite file to insert into.'); return; }
+    if (!item || !ed) { vscode.window.showInformationMessage('Open a ByteVite file to insert into.'); return; }
     const text = item.library && item.library !== 'prelude' && !/^[A-Z]/.test(item.label) ? `${item.library}.${item.snippet}` : item.snippet;
     await ed.insertSnippet(new vscode.SnippetString(text));
     const an = service.analysis(ed.document);
@@ -249,8 +249,8 @@ function register(ctx, { service, diagnostics, output, views }) {
       await vscode.workspace.applyEdit(edit);
     }
   });
-  reg('bytelite.libraryCopy', async (item) => { if (item) { await vscode.env.clipboard.writeText(item.sig); vscode.window.setStatusBarMessage('Copied', 1500); } });
-  reg('bytelite.showReferences', (uri, pos, locs) => vscode.commands.executeCommand('editor.action.showReferences', uri, pos, locs));
+  reg('bytevite.libraryCopy', async (item) => { if (item) { await vscode.env.clipboard.writeText(item.sig); vscode.window.setStatusBarMessage('Copied', 1500); } });
+  reg('bytevite.showReferences', (uri, pos, locs) => vscode.commands.executeCommand('editor.action.showReferences', uri, pos, locs));
 
   return { build };
 }

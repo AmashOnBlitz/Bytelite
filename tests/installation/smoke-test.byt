@@ -1,0 +1,11 @@
+fn main() -> Int
+{
+    print("Hello from Bytelite!");
+    print("MSIX installation test passed.");
+
+    var result: Int = 10 + 20;
+
+    print("10 + 20 = ${result}");
+
+    return 0;
+}

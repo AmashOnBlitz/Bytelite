@@ -7,9 +7,9 @@ if (POLICY CMP0141)
         "$<$<CONFIG:Debug,RelWithDebInfo>:EditAndContinue>")
 endif()
 
-set(BYTELET_LANG_NAME "Bytelite")
+set(BYTELET_LANG_NAME "Bytevite")
 set(BYTELET_FILE_EXT  ".byt")
-set(BYTELET_CLI_NAME  "bytelite")
+set(BYTELET_CLI_NAME  "bytevite")
 
 project(${BYTELET_LANG_NAME}
     VERSION 1.1.1
@@ -18,7 +18,7 @@ project(${BYTELET_LANG_NAME}
 
 if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR
-        "Bytelite requires a 64-bit build "
+        "Bytevite requires a 64-bit build "
         "(got ${CMAKE_SIZEOF_VOID_P}-byte pointers). "
         "Open an x64 developer shell, or use the x64 preset.")
 endif()
@@ -357,15 +357,15 @@ endif()
 include(GNUInstallDirs)
 
 set(BYTELET_INSTALLED_LIB_SUBDIR    "${CMAKE_INSTALL_LIBDIR}")
-set(BYTELET_INSTALLED_INCLUDE_SUBDIR "share/bytelite/include")
+set(BYTELET_INSTALLED_INCLUDE_SUBDIR "share/bytevite/include")
 
 set(BYTELET_BUILD_TREE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/runtime-tree")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY  "${BYTELET_BUILD_TREE_ROOT}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY  "${BYTELET_BUILD_TREE_ROOT}/${BYTELET_INSTALLED_LIB_SUBDIR}")
 
 set(BYTELET_RUNTIME_LIB_FILENAME
-    "${CMAKE_STATIC_LIBRARY_PREFIX}bytelite_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}"
-    CACHE STRING "Filename of the bytelite_runtime static library" FORCE)
+    "${CMAKE_STATIC_LIBRARY_PREFIX}bytevite_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}"
+    CACHE STRING "Filename of the bytevite_runtime static library" FORCE)
 
 set(BYTELET_NATIVE_HEADERS
     src/backend/runtime/Runtime.h
@@ -406,15 +406,15 @@ foreach(hdr ${BYTELET_NATIVE_HEADERS})
 endforeach()
 
 # Build runtime as static library
-add_library(bytelite_runtime STATIC
+add_library(bytevite_runtime STATIC
     src/backend/runtime/Runtime.cpp
 )
 
-target_include_directories(bytelite_runtime PUBLIC
+target_include_directories(bytevite_runtime PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/runtime
 )
 
-set_target_properties(bytelite_runtime PROPERTIES
+set_target_properties(bytevite_runtime PROPERTIES
     CXX_STANDARD ${CMAKE_CXX_STANDARD}
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
@@ -422,14 +422,14 @@ set_target_properties(bytelite_runtime PROPERTIES
 )
 
 if (MSVC)
-    target_compile_options(bytelite_runtime PRIVATE
+    target_compile_options(bytevite_runtime PRIVATE
         $<$<CONFIG:Release>:/O2>
         $<$<CONFIG:RelWithDebInfo>:/O2>
         $<$<CONFIG:Debug>:/Od>
         /W3
     )
 else()
-    target_compile_options(bytelite_runtime PRIVATE
+    target_compile_options(bytevite_runtime PRIVATE
         $<$<CONFIG:Release>:-O2>
         $<$<CONFIG:RelWithDebInfo>:-O2>
         $<$<CONFIG:Debug>:-O0>
@@ -506,13 +506,13 @@ add_executable(${BYTELET_CLI_NAME}
 if(WIN32)
 
     configure_file(
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bytelite.rc.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/bytelite.rc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bytevite.rc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/bytevite.rc"
         @ONLY
     )
 
     target_sources(${BYTELET_CLI_NAME} PRIVATE
-        "${CMAKE_CURRENT_BINARY_DIR}/bytelite.rc"
+        "${CMAKE_CURRENT_BINARY_DIR}/bytevite.rc"
     )
 
     target_sources(${BYTELET_CLI_NAME} PRIVATE
@@ -552,7 +552,7 @@ target_link_libraries(${BYTELET_CLI_NAME} PRIVATE
     lldWasm
     ZLIB::ZLIB
     zstd::libzstd_static
-    bytelite_runtime
+    bytevite_runtime
 )
 
 if (MSVC)
@@ -572,45 +572,45 @@ endif()
 install(TARGETS ${BYTELET_CLI_NAME}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-install(TARGETS bytelite_runtime
+install(TARGETS bytevite_runtime
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
 install(FILES
         src/backend/runtime/Runtime.h
-    DESTINATION share/bytelite/include/backend/runtime)
+    DESTINATION share/bytevite/include/backend/runtime)
 
 install(FILES
         src/runtime/Value.h
         src/runtime/NativeRegistry.h
         src/runtime/NativeLibrary.h
-    DESTINATION share/bytelite/include/runtime)
+    DESTINATION share/bytevite/include/runtime)
 
 install(FILES
         src/semantic/Type.h
         src/semantic/TypeTable.h
-    DESTINATION share/bytelite/include/semantic)
+    DESTINATION share/bytevite/include/semantic)
 
 install(FILES
         src/stdlib/StdLib.h
-    DESTINATION share/bytelite/include/stdlib)
+    DESTINATION share/bytevite/include/stdlib)
 
 install(FILES
         src/stdlib/prelude/PreludeLibrary.h
         src/stdlib/prelude/PreludeNative.h
-    DESTINATION share/bytelite/include/stdlib/prelude)
+    DESTINATION share/bytevite/include/stdlib/prelude)
 
 install(FILES
         src/stdlib/maths/MathLibrary.h
         src/stdlib/maths/MathNative.h
-    DESTINATION share/bytelite/include/stdlib/maths)
+    DESTINATION share/bytevite/include/stdlib/maths)
 
 install(FILES
         src/stdlib/random/RandomLibrary.h
         src/stdlib/random/RandomNative.h
-    DESTINATION share/bytelite/include/stdlib/random)
+    DESTINATION share/bytevite/include/stdlib/random)
 
 install(DIRECTORY src/stdlib/
-    DESTINATION share/bytelite/stdlib
+    DESTINATION share/bytevite/stdlib
     FILES_MATCHING PATTERN "*.byt")
 
 # Clang resource directory
@@ -623,22 +623,22 @@ if (BYTELET_LLVM_ROOT AND EXISTS "${BYTELET_LLVM_ROOT}/lib/clang")
     set(BYTELET_CLANG_RESOURCE_DIR
         "${BYTELET_LLVM_ROOT}/lib/clang/${BYTELET_CLANG_RESOURCE_VERSION}")
     install(DIRECTORY "${BYTELET_CLANG_RESOURCE_DIR}/"
-        DESTINATION share/bytelite/clang-resource)
+        DESTINATION share/bytevite/clang-resource)
     # Mirror into build tree so tests can run without `cmake --install`.
-    add_custom_target(bytelite_clang_resource ALL
+    add_custom_target(bytevite_clang_resource ALL
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${BYTELET_CLANG_RESOURCE_DIR}"
-            "${BYTELET_BUILD_TREE_ROOT}/share/bytelite/clang-resource"
+            "${BYTELET_BUILD_TREE_ROOT}/share/bytevite/clang-resource"
         COMMENT "Stage Clang resource directory")
-    add_dependencies(${BYTELET_CLI_NAME} bytelite_clang_resource)
+    add_dependencies(${BYTELET_CLI_NAME} bytevite_clang_resource)
 endif()
 
-export(TARGETS ${BYTELET_CLI_NAME} bytelite_runtime
-    FILE "${CMAKE_CURRENT_BINARY_DIR}/ByteliteTargets.cmake")
+export(TARGETS ${BYTELET_CLI_NAME} bytevite_runtime
+    FILE "${CMAKE_CURRENT_BINARY_DIR}/ByteviteTargets.cmake")
 
-add_custom_target(bytelite_native_headers ALL DEPENDS ${BYTELET_HEADER_STAMPS})
-add_dependencies(${BYTELET_CLI_NAME} bytelite_native_headers)
-add_dependencies(bytelite_runtime bytelite_native_headers)
+add_custom_target(bytevite_native_headers ALL DEPENDS ${BYTELET_HEADER_STAMPS})
+add_dependencies(${BYTELET_CLI_NAME} bytevite_native_headers)
+add_dependencies(bytevite_runtime bytevite_native_headers)
 
 enable_testing()
 
@@ -716,7 +716,7 @@ set_tests_properties(shadow_no_import_silent PROPERTIES
     FAIL_REGULAR_EXPRESSION "shadows"
     ENVIRONMENT "${BYTELET_TEST_ENV}")
 
-function(bytelite_build_run_test name source expected_exit expected_output)
+function(bytevite_build_run_test name source expected_exit expected_output)
     set(test_obj_dir "${CMAKE_CURRENT_BINARY_DIR}/br_${name}")
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND}
@@ -725,67 +725,67 @@ function(bytelite_build_run_test name source expected_exit expected_output)
             -DEXPECTED_EXIT=${expected_exit}
             -DEXPECTED_OUTPUT=${expected_output}
             -DOBJECT_DIR=${test_obj_dir}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunByteliteTest.cmake
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunByteviteTest.cmake
     )
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "${BYTELET_TEST_ENV}")
 endfunction()
 
-bytelite_build_run_test(br_arrays_dynamic
+bytevite_build_run_test(br_arrays_dynamic
     "src/tests/build_run/arrays_dynamic.byt" 0
     "3\n4\n40\n5\n5\n20\n4\n40\n3\n2\n4\n4\n0\n99\n"
 )
 
-bytelite_build_run_test(br_classes_basic
+bytevite_build_run_test(br_classes_basic
     "src/tests/build_run/classes_basic.byt" 0
     "Amash\n100\n105\n108\n118\n118\n18\n3\n"
 )
 
-bytelite_build_run_test(br_structs_basic
+bytevite_build_run_test(br_structs_basic
     "src/tests/build_run/structs_basic.byt" 0
     "(1, 2)\n(4, 6)\n99\n"
 )
 
-bytelite_build_run_test(br_strings_basic
+bytevite_build_run_test(br_strings_basic
     "src/tests/build_run/strings_basic.byt" 0
     "hello world\nn = 42\npi = 3.14\nflag = true\n"
 )
 
-bytelite_build_run_test(br_multi_file
+bytevite_build_run_test(br_multi_file
     "src/tests/build_run/multi_file_main.byt" 0
     "10\n15\n30\n"
 )
 
-bytelite_build_run_test(br_native_stdlib
+bytevite_build_run_test(br_native_stdlib
     "src/tests/build_run/native_stdlib.byt" 0
     "3.0\n2.0\n1.0\n42\ntrue\n7\n"
 )
 
-bytelite_build_run_test(br_runtime_error
+bytevite_build_run_test(br_runtime_error
     "src/tests/build_run/runtime_error.byt" 70
     ""
 )
 
-bytelite_build_run_test(br_strings_methods
+bytevite_build_run_test(br_strings_methods
     "src/tests/build_run/strings_methods.byt" 0
     "foobar\ntrue\nfalse\nhello world\n"
 )
 
-bytelite_build_run_test(br_arrays_of_structs
+bytevite_build_run_test(br_arrays_of_structs
     "src/tests/build_run/arrays_of_structs.byt" 0
     "1\n3\n5\n10\n32\n"
 )
 
-bytelite_build_run_test(br_null_basic
+bytevite_build_run_test(br_null_basic
     "src/tests/build_run/null_basic.byt" 0
     "NULL BASIC TESTS PASSED\n"
 )
 
-bytelite_build_run_test(br_nullable_basic
+bytevite_build_run_test(br_nullable_basic
     "src/tests/build_run/nullable_basic.byt" 0
     "ALL TESTS PASSED\n"
 )
 
-bytelite_build_run_test(br_named_struct_init
+bytevite_build_run_test(br_named_struct_init
     "src/tests/build_run/named_struct_init.byt" 0
     "NAMED STRUCT INIT TESTS PASSED\n"
 )
@@ -795,7 +795,7 @@ add_test(NAME installed_compiler_runs
         -DINSTALLED_CLI=$<TARGET_FILE:${BYTELET_CLI_NAME}>
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/src/tests/build_run/strings_basic.byt
         -DOBJECT_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed_run
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunInstalledByteliteTest.cmake
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunInstalledByteviteTest.cmake
 )
 set_tests_properties(installed_compiler_runs PROPERTIES
     PASS_REGULAR_EXPRESSION "INSTALLED_PASS"

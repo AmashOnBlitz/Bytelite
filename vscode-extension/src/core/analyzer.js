@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ByteLite analyzer: scopes, name resolution, light type inference, flow analysis, diagnostics.
+ * ByteVite analyzer: scopes, name resolution, light type inference, flow analysis, diagnostics.
  * It mirrors src/semantic/SemanticAnalyzer.cpp wording. Rule of thumb: when a type is unknown we stay
  * silent — a missed warning is better than a false red squiggle on valid code.
  */

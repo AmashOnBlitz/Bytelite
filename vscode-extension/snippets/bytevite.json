@@ -290,7 +290,7 @@
     "description": "Complete hello-world program",
     "body": [
       "fn main() -> Int {",
-      "\tprint(\"Hello, ${1:ByteLite}!\");",
+      "\tprint(\"Hello, ${1:ByteVite}!\");",
       "\treturn 0;",
       "}"
     ]

@@ -106,7 +106,7 @@ function matchingOpenLine(doc, position) {
 }
 
 function register(ctx, service) {
-  const sel = { language: 'bytelite' };
+  const sel = { language: 'bytevite' };
   const f = new Formatting(service);
   ctx.subscriptions.push(
     vscode.languages.registerDocumentFormattingEditProvider(sel, f),

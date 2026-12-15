@@ -1,7 +1,7 @@
-# RunInstalledByteliteTest.cmake
+# RunInstalledByteviteTest.cmake
 # Usage:
-#   cmake -DINSTALLED_CLI=<bytelite exe> -DSOURCE=<.byt file>
-#         -DOBJECT_DIR=<tmp dir> -P RunInstalledByteliteTest.cmake
+#   cmake -DINSTALLED_CLI=<bytevite exe> -DSOURCE=<.byt file>
+#         -DOBJECT_DIR=<tmp dir> -P RunInstalledByteviteTest.cmake
 
 file(MAKE_DIRECTORY ${OBJECT_DIR})
 

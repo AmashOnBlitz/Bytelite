@@ -7,7 +7,7 @@
 #include <system_error>
 #include "../../runtime/Value.h"
 
-namespace bytelite::prelude {
+namespace bytevite::prelude {
 
     inline void print(long long x) {
         std::cout << x << '\n';
@@ -207,6 +207,6 @@ namespace bytelite::prelude {
         return s;
     }
 
-} // namespace bytelite::prelude
+} // namespace bytevite::prelude
 
 #endif // PRELUDENATIVE_H

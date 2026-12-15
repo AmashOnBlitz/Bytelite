@@ -4,7 +4,7 @@
 #include <filesystem>
 #include <string>
 
-namespace bytelite::welcome {
+namespace bytevite::welcome {
 	struct WelcomeInfo {
 		std::string languageName;
 		std::string cliName;

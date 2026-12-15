@@ -23,9 +23,9 @@ class LanguageService {
   }
 
   // ---------------------------------------------------------------- settings
-  cfg() { return vscode.workspace.getConfiguration('bytelite'); }
+  cfg() { return vscode.workspace.getConfiguration('bytevite'); }
 
-  compilerPath() { return this.cfg().get('compiler.path') || 'bytelite'; }
+  compilerPath() { return this.cfg().get('compiler.path') || 'bytevite'; }
 
   /** Where `import "x.byt"` looks after the file's own folder. */
   installDir() {
@@ -33,7 +33,7 @@ class LanguageService {
     if (set) return set;
     const cp = this.compilerPath();
     if (path.isAbsolute(cp)) {
-      const guess = path.resolve(path.dirname(cp), '..', 'share', 'bytelite');
+      const guess = path.resolve(path.dirname(cp), '..', 'share', 'bytevite');
       try { if (fs.statSync(guess).isDirectory()) return guess; } catch { /* not there */ }
     }
     return '';
@@ -67,7 +67,7 @@ class LanguageService {
   async scan() {
     const found = await vscode.workspace.findFiles('**/*.byt', '**/{node_modules,out,build,.git}/**');
     this.files = new Set(found.map((u) => u.fsPath));
-    for (const d of this.openDocs()) if (d.languageId === 'bytelite' && d.uri.scheme === 'file') this.files.add(d.uri.fsPath);
+    for (const d of this.openDocs()) if (d.languageId === 'bytevite' && d.uri.scheme === 'file') this.files.add(d.uri.fsPath);
     this.scanned = true;
     this.fire();
   }
@@ -86,7 +86,7 @@ class LanguageService {
 
   workspaceFiles() {
     const all = new Set(this.files);
-    for (const d of this.openDocs()) if (d.languageId === 'bytelite' && d.uri.scheme === 'file') all.add(d.uri.fsPath);
+    for (const d of this.openDocs()) if (d.languageId === 'bytevite' && d.uri.scheme === 'file') all.add(d.uri.fsPath);
     return [...all].sort();
   }
 

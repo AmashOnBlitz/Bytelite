@@ -1,0 +1,116 @@
+name: Bytelite MSIX Installation Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-install-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate latest Bytevite MSIX
+        shell: pwsh
+        run: |
+          $packages = Get-ChildItem "installer/output" -Filter "Bytevite-*-x64.msix" |
+            ForEach-Object {
+              if ($_.BaseName -match '(\d+\.\d+\.\d+\.\d+)') {
+                [pscustomobject]@{
+                  File = $_
+                  Version = [version]$Matches[1]
+                }
+              }
+            } |
+            Sort-Object Version -Descending
+
+          if (!$packages) {
+            throw "No versioned Bytevite x64 MSIX found."
+          }
+
+          $msix = $packages[0].File
+          $certs = @(Get-ChildItem "installer/output" -Filter "*.cer")
+
+          if ($certs.Count -ne 1) {
+            throw "Expected exactly one signing certificate; found $($certs.Count)."
+          }
+
+          "MSIX=$($msix.FullName)" >> $env:GITHUB_ENV
+          "CERT=$($certs[0].FullName)" >> $env:GITHUB_ENV
+
+          Write-Host "Package: $($msix.Name)"
+          Write-Host "Version: $($packages[0].Version)"
+
+      - name: Trust package certificate
+        shell: pwsh
+        run: |
+          Import-Certificate -FilePath $env:CERT `
+            -CertStoreLocation "Cert:\LocalMachine\Root"
+
+      - name: Install Bytevite MSIX
+        shell: pwsh
+        run: |
+          Add-AppxPackage -Path $env:MSIX -ErrorAction Stop
+
+          $manifest = Get-AppxPackage |
+            Where-Object { $_.Name -like "*Bytevite*" } |
+            Select-Object -First 1
+
+          if (!$manifest) {
+            throw "Bytevite package was not registered."
+          }
+
+          "PACKAGE_NAME=$($manifest.Name)" >> $env:GITHUB_ENV
+
+          $manifest | Format-List Name, Version, PackageFullName
+
+      - name: Verify compiler
+        shell: pwsh
+        run: |
+          $compiler = Get-Command bytelite.exe -ErrorAction Stop
+
+          Write-Host "Compiler: $($compiler.Source)"
+          bytelite.exe --version
+
+      - name: Compile smoke test
+        shell: pwsh
+        run: |
+          bytelite.exe build tests/installation/smoke-test.byt -o smoke-test.exe
+
+          if (!(Test-Path "smoke-test.exe")) {
+            throw "Compilation failed."
+          }
+
+      - name: Execute smoke test
+        shell: pwsh
+        run: |
+          $output = & ".\smoke-test.exe"
+          $exitCode = $LASTEXITCODE
+
+          $output | ForEach-Object { Write-Host $_ }
+
+          if ($exitCode -ne 0) {
+            throw "Program exited with code $exitCode"
+          }
+
+          $text = $output -join "`n"
+
+          if ($text -notmatch "Hello from Bytelite!") {
+            throw "Greeting test failed."
+          }
+
+          if ($text -notmatch "10 \+ 20 = 30") {
+            throw "Arithmetic/interpolation test failed."
+          }
+
+          Write-Host "ALL TESTS PASSED"
+
+      - name: Uninstall Bytevite
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:PACKAGE_NAME) {
+            Get-AppxPackage -Name $env:PACKAGE_NAME |
+              Remove-AppxPackage
+          }

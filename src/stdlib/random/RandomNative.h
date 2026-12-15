@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <random>
 
-namespace bytelite::random {
+namespace bytevite::random {
 
     class Generator {
     public:
@@ -98,6 +98,6 @@ namespace bytelite::random {
         return DefaultGen().nextBoolP(p);
     }
 
-}  // namespace bytelite::random
+}  // namespace bytevite::random
 
 #endif // !RANDOMNATIVE_H

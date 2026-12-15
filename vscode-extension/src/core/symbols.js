@@ -5,7 +5,7 @@ const { LIBRARIES, PRIMITIVES, formatSig } = require('./stdlib');
 const isArrayType = (t) => !!t && t.endsWith('[]');
 const elemType = (t) => t.slice(0, -2);
 const isNumeric = (t) => t === 'Int' || t === 'Float';
-/** Is `t` a nullable wrapper (`T?`)? Arrays themselves are never null in ByteLite. */
+/** Is `t` a nullable wrapper (`T?`)? Arrays themselves are never null in ByteVite. */
 const isNullable = (t) => !!t && t.endsWith('?') && !isArrayType(t);
 /** Strip the trailing `?` from a nullable type, returning the underlying `T`. */
 const unwrapNullable = (t) => (isNullable(t) ? t.slice(0, -1) : t);

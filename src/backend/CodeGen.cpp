@@ -12,7 +12,7 @@ CodeGen::CodeGen(TypeTable& types, DiagnosticList& diags, const std::string& fil
 	mDiags(diags),
 	mFile(file),
 	mDebug(debug),
-	mModule(std::make_unique<llvm::Module>("bytelite", mContext)),
+	mModule(std::make_unique<llvm::Module>("bytevite", mContext)),
 	mBuilder(mContext)
 {
 	if (mDebug) {
@@ -21,7 +21,7 @@ CodeGen::CodeGen(TypeTable& types, DiagnosticList& diags, const std::string& fil
 		mDbgCu = mDbg->createCompileUnit(
 			llvm::dwarf::DW_LANG_C,
 			mDbgFile,
-			"bytelite",
+			"bytevite",
 			false,
 			"",
 			0);

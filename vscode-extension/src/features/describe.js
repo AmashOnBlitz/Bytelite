@@ -37,37 +37,37 @@ function describeSymbol(sym, opts = {}) {
   md.isTrusted = false;
   switch (sym.kind) {
     case 'function': case 'method': case 'constructor': {
-      md.appendCodeblock(fnDecl(sym), 'bytelite');
+      md.appendCodeblock(fnDecl(sym), 'bytevite');
       const others = (opts.cands || []).filter((c) => c !== sym && c.params);
       if (others.length) {
         md.appendMarkdown(`\n*Other overloads*\n`);
-        md.appendCodeblock(others.map((o) => fnDecl(o)).join('\n'), 'bytelite');
+        md.appendCodeblock(others.map((o) => fnDecl(o)).join('\n'), 'bytevite');
       }
       break;
     }
     case 'class': case 'struct': case 'native-class':
-      md.appendCodeblock(typeSummary(sym), 'bytelite');
+      md.appendCodeblock(typeSummary(sym), 'bytevite');
       break;
     case 'field':
-      md.appendCodeblock(`${sym.isPrivate ? 'private ' : ''}${sym.isVar ? 'var' : 'let'} ${sym.owner}.${sym.name}: ${sym.type}`, 'bytelite');
+      md.appendCodeblock(`${sym.isPrivate ? 'private ' : ''}${sym.isVar ? 'var' : 'let'} ${sym.owner}.${sym.name}: ${sym.type}`, 'bytevite');
       break;
     case 'variable': {
       const kw = sym.mutable ? 'var' : 'let';
       const tag = sym.isGlobal ? '(global) ' : '';
-      md.appendCodeblock(`${tag}${kw} ${sym.name}: ${sym.type || '?'}`, 'bytelite');
+      md.appendCodeblock(`${tag}${kw} ${sym.name}: ${sym.type || '?'}`, 'bytevite');
       if (sym.inferred && sym.type) md.appendMarkdown(`*type inferred*  \n`);
       if (!sym.mutable) md.appendMarkdown('*immutable — cannot be reassigned*  \n');
       break;
     }
     case 'parameter':
-      md.appendCodeblock(`(parameter) ${sym.name}: ${sym.type || '?'}`, 'bytelite');
+      md.appendCodeblock(`(parameter) ${sym.name}: ${sym.type || '?'}`, 'bytevite');
       break;
     case 'constant':
-      md.appendCodeblock(`let ${sym.library}.${sym.name}: Float = ${sym.value}`, 'bytelite');
+      md.appendCodeblock(`let ${sym.library}.${sym.name}: Float = ${sym.value}`, 'bytevite');
       break;
     case 'namespace': {
       const lib = sym.ns && sym.ns.kind === 'library' ? LIBRARIES[sym.ns.name] : null;
-      md.appendCodeblock(`import "${sym.name}${lib ? '' : '.byt'}";`, 'bytelite');
+      md.appendCodeblock(`import "${sym.name}${lib ? '' : '.byt'}";`, 'bytevite');
       if (lib) md.appendMarkdown(`${lib.doc}\n\n${lib.functions.length} functions, ${lib.constants.length} constants${lib.classes.length ? `, ${lib.classes.length} class` : ''}`);
       break;
     }
@@ -75,12 +75,12 @@ function describeSymbol(sym, opts = {}) {
       const et = isArrayType(sym.arrType) ? elemType(sym.arrType) : 'T';
       const ps = sym.method.params.map((p) => `${p.name}: ${p.type === 'T' ? et : p.type === 'T[]' ? et + '[]' : p.type}`).join(', ');
       const ret = sym.method.sig.split('->')[1].trim().replace(/T/g, et);
-      md.appendCodeblock(`(array method) ${sym.name}(${ps}) -> ${ret}`, 'bytelite');
+      md.appendCodeblock(`(array method) ${sym.name}(${ps}) -> ${ret}`, 'bytevite');
       md.appendMarkdown(sym.method.doc);
       return md;
     }
     default:
-      md.appendCodeblock(String(sym.name), 'bytelite');
+      md.appendCodeblock(String(sym.name), 'bytevite');
   }
   if (sym.doc) md.appendMarkdown(`\n${sym.doc}\n`);
   const w = where(sym);

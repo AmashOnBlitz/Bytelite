@@ -7,6 +7,6 @@
     IdentityName         = '31645Bytevite.Bytelite'
     Publisher            = 'CN=05C3591D-62C8-4920-BC47-F8CB0DE37152'
     PublisherDisplayName = 'Bytevite'
-    DisplayName          = 'Bytelite'
+    DisplayName          = 'Bytevite'
     HeadlessAppBypass    = $false
 }

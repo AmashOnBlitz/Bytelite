@@ -1,7 +1,7 @@
 <#
- Builds Bytelite (Release x64), bundles the toolchain sysroot, then produces BOTH installers:
-   - Inno Setup  -> installer\output\Bytelite-Setup-<ver>.exe
-   - MSIX        -> installer\output\Bytelite-<ver>.0-x64.msix   (via build-msix.ps1)
+ Builds Bytevite (Release x64), bundles the toolchain sysroot, then produces BOTH installers:
+   - Inno Setup  -> installer\output\Bytevite-Setup-<ver>.exe
+   - MSIX        -> installer\output\Bytevite-<ver>.0-x64.msix   (via build-msix.ps1)
  Works from plain PowerShell or a VS Developer prompt:
      powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
  Options:
@@ -24,6 +24,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+. "$here\package-common.ps1"
 $root = Split-Path $here -Parent
 Set-Location $root
 if ($NoInno -and $NoMsix) { throw "Nothing to do: both -NoInno and -NoMsix were given." }
@@ -52,10 +53,13 @@ if (-not $SkipBuild) {
     cmake --install "$root\out\windows\build\x64-release"
     if ($LASTEXITCODE) { throw "install failed" }
 }
-if (-not (Test-Path "$root\out\windows\install\x64-release\bin\bytelite.exe")) { throw "bytelite.exe missing from install dir" }
+if (-not (Test-Path "$root\out\windows\install\x64-release\bin\bytevite.exe")) { throw "bytevite.exe missing from install dir" }
 
 # 3. Sysroot (one-time)
 if (-not (Test-Path "$here\sysroot\crt\include\vector")) { & "$here\prepare-sysroot-from-vs.ps1" }
+
+# 3a. The Inno script packs the sysroot as-is: make sure it is complete before packaging
+Assert-Sysroot "$here\sysroot"
 
 # 3b. Feed config\app.psd1 to the Inno script (single source of truth for version / publisher)
 $app = Import-PowerShellDataFile "$here\config\app.psd1"
@@ -85,7 +89,7 @@ if (-not $NoInno) {
         if (-not $iscc) { throw "ISCC.exe not found. Re-run with -IsccPath 'C:\path\to\ISCC.exe' (find it: Get-ChildItem C:\ -Recurse -Filter ISCC.exe -ErrorAction SilentlyContinue)" }
         Write-Host "`n== Inno Setup ==" -ForegroundColor Cyan
         Write-Host "Using $iscc"
-        & $iscc "$here\bytelite.iss"
+        & $iscc "$here\bytevite.iss"
         if ($LASTEXITCODE) { throw "ISCC failed" }
     } catch { $failures += "Inno: $($_.Exception.Message)"; Write-Host "Inno failed: $($_.Exception.Message)" -ForegroundColor Red }
 }

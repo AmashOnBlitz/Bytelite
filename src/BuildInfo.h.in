@@ -2,7 +2,7 @@
 #include <string_view>
 
 // GENERATED from src/BuildInfo.h.in by CMake. Do not edit the generated copy.
-namespace bytelite::build {
+namespace bytevite::build {
 inline constexpr std::string_view LANGUAGENAME  = "@BYTELET_LANG_NAME@";
 inline constexpr std::string_view FILEEXTENSION = "@BYTELET_FILE_EXT@";
 inline constexpr std::string_view CLINAME       = "@BYTELET_CLI_NAME@";
@@ -11,4 +11,4 @@ inline constexpr std::string_view CLANGXX       = "@BYTELET_CLANGXX_EXECUTABLE@"
 inline constexpr std::string_view RUNTIME_LIB_FILENAME = "@BYTELET_RUNTIME_LIB_FILENAME@";
 inline constexpr std::string_view INSTALLED_LIB_SUBDIR = "@BYTELET_INSTALLED_LIB_SUBDIR@";
 inline constexpr std::string_view INSTALLED_INCLUDE_SUBDIR = "@BYTELET_INSTALLED_INCLUDE_SUBDIR@";
-}  // namespace bytelite::build
+}  // namespace bytevite::build

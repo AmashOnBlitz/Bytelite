@@ -33,7 +33,7 @@
 #endif
 
 namespace {
-	using namespace bytelite::build;
+	using namespace bytevite::build;
 	constexpr int EXITOK = 0;
 	constexpr int EXITUSAGE = 64;
 	constexpr int EXITDATAERR = 65;
@@ -66,7 +66,7 @@ namespace {
 	std::string GetInstallDir()
 	{
 		std::filesystem::path exeDir = GetExeDir();
-		std::filesystem::path installDir = exeDir / ".." / "share" / "bytelite";
+		std::filesystem::path installDir = exeDir / ".." / "share" / "bytevite";
 		if (std::filesystem::exists(installDir))
 			return std::filesystem::weakly_canonical(installDir).string();
 		return "";
@@ -566,20 +566,20 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 
 #ifdef _WIN32
 int ShowWelcome() {
-	bytelite::welcome::WelcomeInfo info;
+	bytevite::welcome::WelcomeInfo info;
 	info.languageName = std::string(LANGUAGENAME);
 	info.cliName = std::string(CLINAME);
 	info.version = std::string(VERSION);
 	info.fileExtension = std::string(FILEEXTENSION);
 	info.binDir = GetExeDir();
 	info.rootDir = std::filesystem::weakly_canonical(info.binDir / "..");
-	return bytelite::welcome::Show(info);
+	return bytevite::welcome::Show(info);
 }
 #endif
 
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
-	if (argc < 2 && bytelite::welcome::IsStandaloneLaunch()) {
+	if (argc < 2 && bytevite::welcome::IsStandaloneLaunch()) {
 		FreeConsole();
 		return ShowWelcome();
 	}

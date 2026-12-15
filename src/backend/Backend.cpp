@@ -172,7 +172,7 @@ namespace {
 		char buffer[PATH_MAX];
 		ssize_t len = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
 		if (len <= 0) {
-			auto found = llvm::sys::findProgramByName(bytelite::build::CLINAME);
+			auto found = llvm::sys::findProgramByName(bytevite::build::CLINAME);
 			if (found && !found->empty())
 				return std::filesystem::path(*found).parent_path();
 			return std::filesystem::current_path();
@@ -190,8 +190,8 @@ namespace {
 	std::filesystem::path FindRuntimeLibrary()
 	{
 		namespace fs = std::filesystem;
-		const std::string filename(bytelite::build::RUNTIME_LIB_FILENAME);
-		const std::string libSubdir(bytelite::build::INSTALLED_LIB_SUBDIR);
+		const std::string filename(bytevite::build::RUNTIME_LIB_FILENAME);
+		const std::string libSubdir(bytevite::build::INSTALLED_LIB_SUBDIR);
 		if (filename.empty() || libSubdir.empty())
 			return {};
 		fs::path candidate = GetInstallRoot() / libSubdir / filename;
@@ -203,7 +203,7 @@ namespace {
 	std::filesystem::path FindIncludeRoot()
 	{
 		namespace fs = std::filesystem;
-		const std::string incSubdir(bytelite::build::INSTALLED_INCLUDE_SUBDIR);
+		const std::string incSubdir(bytevite::build::INSTALLED_INCLUDE_SUBDIR);
 		if (incSubdir.empty())
 			return {};
 		fs::path root = GetInstallRoot() / incSubdir;
@@ -215,33 +215,65 @@ namespace {
 	std::filesystem::path FindClangResourceDir()
 	{
 		namespace fs = std::filesystem;
-		fs::path installed = GetInstallRoot() / "share" / "bytelite" / "clang-resource";
+		fs::path installed = GetInstallRoot() / "share" / "bytevite" / "clang-resource";
 		if (fs::exists(installed / "include" / "stdarg.h"))
 			return fs::weakly_canonical(installed);
 		return {};
 	}
 
+	struct SysrootDirs {
+		std::vector<std::string> include;
+		std::vector<std::string> lib;
+		std::string root;
+		bool present = false;
+		bool hasCxxHeaders = false;
+	};
+
+	SysrootDirs GetBundledSysroot()
+	{
+		SysrootDirs dirs;
+#ifdef _WIN32
+		namespace fs = std::filesystem;
+		const fs::path sr = GetInstallRoot() / "share" / "bytevite" / "sysroot";
+		dirs.root = sr.string();
+		std::error_code ec;
+		dirs.present = fs::exists(sr / "crt" / "include", ec);
+		if (!dirs.present)
+			return dirs;
+		dirs.hasCxxHeaders = fs::exists(sr / "crt" / "include" / "string", ec);
+		dirs.include = {
+			(sr / "crt" / "include").string(),
+			(sr / "sdk" / "include" / "ucrt").string(),
+			(sr / "sdk" / "include" / "um").string(),
+			(sr / "sdk" / "include" / "shared").string(),
+		};
+		dirs.lib = {
+			(sr / "crt" / "lib" / "x86_64").string(),
+			(sr / "sdk" / "lib" / "ucrt" / "x86_64").string(),
+			(sr / "sdk" / "lib" / "um" / "x86_64").string(),
+		};
+#endif
+		return dirs;
+	}
+
 #ifdef _WIN32
 	void ApplyBundledSysroot()
 	{
-		namespace fs = std::filesystem;
-		const fs::path sr = GetInstallRoot() / "share" / "bytelite" / "sysroot";
-		if (!fs::exists(sr / "crt" / "include")) return;
+		const SysrootDirs sr = GetBundledSysroot();
+		if (!sr.present) return;
 
+		auto join = [](const std::vector<std::string>& v) {
+			std::string s;
+			for (const std::string& p : v) { if (!s.empty()) s += ";"; s += p; }
+			return s;
+		};
 		auto prepend = [](const char* var, const std::string& add) {
 			const char* old = std::getenv(var);
 			std::string v = add + (old && *old ? ";" + std::string(old) : "");
 			_putenv_s(var, v.c_str());
 		};
-		prepend("INCLUDE",
-				(sr / "crt" / "include").string() + ";" +
-				(sr / "sdk" / "include" / "ucrt").string() + ";" +
-				(sr / "sdk" / "include" / "um").string() + ";" +
-				(sr / "sdk" / "include" / "shared").string());
-		prepend("LIB",
-				(sr / "crt" / "lib" / "x86_64").string() + ";" +
-				(sr / "sdk" / "lib" / "ucrt" / "x86_64").string() + ";" +
-				(sr / "sdk" / "lib" / "um" / "x86_64").string());
+		prepend("INCLUDE", join(sr.include));
+		prepend("LIB", join(sr.lib));
 	}
 #endif
 
@@ -276,7 +308,7 @@ namespace {
 			message += "\n" + details + "\n";
 
 		message +=
-			"\nBytelite needs Apple's developer tools to build programs. Fix it with:\n"
+			"\nBytevite needs Apple's developer tools to build programs. Fix it with:\n"
 			"\n"
 			"  Without Xcode:   xcode-select --install\n"
 			"\n"
@@ -340,12 +372,6 @@ namespace {
 		}
 
 #if LLVM_VERSION_MAJOR >= 21
-		// In LLVM 21+, clang::DiagnosticOptions is a plain (non-ref-counted)
-		// class: it no longer derives from RefCountedBase, so it cannot be
-		// stored in an llvm::IntrusiveRefCntPtr. CompilerInstance::createDiagnostics
-		// and TextDiagnosticPrinter both take it by reference, and DiagnosticsEngine
-		// holds a non-owning reference, so the object must outlive every use of
-		// `diags` below. Declaring it here (before `diags`) guarantees that.
 		auto diagOpts = std::make_unique<clang::DiagnosticOptions>();
 #else
 		llvm::IntrusiveRefCntPtr<clang::DiagnosticOptions> diagOpts =
@@ -374,8 +400,12 @@ namespace {
 		const std::string sourceStr = sourcePath.string();
 		const std::string includeStr = includeRoot.string();
 		const std::string resourceStr = resourceDir.string();
+		// Bundled MSVC CRT / Windows SDK headers, passed explicitly so a machine
+		// without Visual Studio (e.g. a fresh Windows install of the MSIX) does
+		// not depend on INCLUDE or on the driver discovering an MSVC install.
+		const SysrootDirs sysroot = GetBundledSysroot();
 		std::vector<const char*> driverArgs = {
-				"bytelite",
+				"bytevite",
 				"-x", "c++",
 				"-std=c++20",
 				"-O1",
@@ -394,9 +424,19 @@ namespace {
 			driverArgs.push_back("-resource-dir");
 			driverArgs.push_back(resourceStr.c_str());
 		}
+		const std::string resourceIncludeStr = (resourceDir / "include").string();
+		if (sysroot.present && std::getenv("BYTEVITE_BUNDLED_ONLY")) {
+			driverArgs.push_back("-nostdinc");
+			driverArgs.push_back("-isystem");
+			driverArgs.push_back(resourceIncludeStr.c_str());
+		}
+		for (const std::string& dir : sysroot.include) {
+			driverArgs.push_back("-isystem");
+			driverArgs.push_back(dir.c_str());
+		}
 
 		clang::driver::Driver driver(
-			"bytelite", triple, *diags, "bytelite LLVM linker", realFs);
+			"bytevite", triple, *diags, "bytevite LLVM linker", realFs);
 		driver.setCheckInputsExist(true);
 		std::unique_ptr<clang::driver::Compilation> comp(
 			driver.BuildCompilation(driverArgs));
@@ -424,7 +464,7 @@ namespace {
 #if LLVM_VERSION_MAJOR >= 21
 		clang::CompilerInvocation& invocation = ci.getInvocation();
 		if (!clang::CompilerInvocation::CreateFromArgs(
-			invocation, cc1Args, *diags, "bytelite"))
+			invocation, cc1Args, *diags, "bytevite"))
 		{
 			fs::remove(sourcePath);
 			error = "invalid cc1 invocation: " + diagOutput;
@@ -435,7 +475,7 @@ namespace {
 #else
 		auto invocationPtr = std::make_shared<clang::CompilerInvocation>();
 		if (!clang::CompilerInvocation::CreateFromArgs(
-			*invocationPtr, cc1Args, *diags, "bytelite"))
+			*invocationPtr, cc1Args, *diags, "bytevite"))
 		{
 			fs::remove(sourcePath);
 			error = "invalid cc1 invocation: " + diagOutput;
@@ -456,6 +496,14 @@ namespace {
 		if (!ci.ExecuteAction(action)) {
 			fs::remove(sourcePath);
 			error = "in-process compile failed: " + diagOutput;
+#ifdef _WIN32
+			if (!sysroot.present)
+				error += "\nhint: the bundled toolchain sysroot was not found at '" + sysroot.root +
+					"' and no Visual Studio install was usable. Reinstall Bytevite.";
+			else if (!sysroot.hasCxxHeaders)
+				error += "\nhint: the bundled sysroot at '" + sysroot.root +
+					"' is incomplete (crt\\include\\string is missing). Reinstall Bytevite.";
+#endif
 			return false;
 		}
 
@@ -520,7 +568,7 @@ namespace {
 
 		const std::string outputStr = output.string();
 		std::deque<std::string> argStorage;
-		argStorage.push_back("bytelite");
+		argStorage.push_back("bytevite");
 		for (const std::string& o : objects)
 			argStorage.push_back(o);
 		argStorage.push_back("-o");
@@ -533,7 +581,7 @@ namespace {
 			driverArgs.push_back(a.c_str());
 
 		clang::driver::Driver driver(
-			"bytelite", triple, *diags, "bytelite LLVM linker", realFs);
+			"bytevite", triple, *diags, "bytevite LLVM linker", realFs);
 		driver.setCheckInputsExist(false);
 		std::unique_ptr<clang::driver::Compilation> comp(
 			driver.BuildCompilation(driverArgs));
@@ -571,6 +619,12 @@ namespace {
 		}
 		else if (flavor == "macho") {
 			linkArgStorage.push_back("-lc++");
+		}
+		else if (flavor == "coff") {
+			// Bundled CRT / SDK import libraries, explicit so linking does not
+			// depend on %LIB% or on a Visual Studio install being discoverable.
+			for (const std::string& dir : GetBundledSysroot().lib)
+				linkArgStorage.push_back("/libpath:" + dir);
 		}
 
 		for (const std::string& a : linkArgStorage)
@@ -612,23 +666,23 @@ bool Backend::Link(
 	if (runtimeLib.empty()) {
 		namespace fs = std::filesystem;
 		fs::path tried = GetInstallRoot()
-			/ std::string(bytelite::build::INSTALLED_LIB_SUBDIR)
-			/ std::string(bytelite::build::RUNTIME_LIB_FILENAME);
-		error = "Bytelite runtime library '" + std::string(bytelite::build::RUNTIME_LIB_FILENAME)
+			/ std::string(bytevite::build::INSTALLED_LIB_SUBDIR)
+			/ std::string(bytevite::build::RUNTIME_LIB_FILENAME);
+		error = "Bytevite runtime library '" + std::string(bytevite::build::RUNTIME_LIB_FILENAME)
 			+ "' was not found at '" + tried.string() + "'";
 		return false;
 	}
 
 	std::filesystem::path includeRoot = FindIncludeRoot();
 	if (includeRoot.empty()) {
-		error = "Bytelite native headers were not found under '"
-			+ std::string(bytelite::build::INSTALLED_INCLUDE_SUBDIR) + "'";
+		error = "Bytevite native headers were not found under '"
+			+ std::string(bytevite::build::INSTALLED_INCLUDE_SUBDIR) + "'";
 		return false;
 	}
 
 	std::filesystem::path resourceDir = FindClangResourceDir();
 	if (resourceDir.empty()) {
-		error = "Clang resource directory not found under share/bytelite/clang-resource";
+		error = "Clang resource directory not found under share/bytevite/clang-resource";
 		return false;
 	}
 

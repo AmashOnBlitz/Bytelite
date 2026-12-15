@@ -87,7 +87,7 @@ class Navigation {
 }
 
 function register(ctx, service) {
-  const sel = { language: 'bytelite' };
+  const sel = { language: 'bytevite' };
   const nav = new Navigation(service);
   const sub = ctx.subscriptions;
   sub.push(vscode.languages.registerDefinitionProvider(sel, nav));

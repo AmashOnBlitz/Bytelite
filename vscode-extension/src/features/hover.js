@@ -18,8 +18,8 @@ class HoverProvider {
       const n = imp.node;
       if (n.pathStart <= offset && offset <= n.pathEnd) {
         const md = new vscode.MarkdownString();
-        if (imp.kind === 'library') { md.appendCodeblock(`import "${imp.lib}";`, 'bytelite'); md.appendMarkdown(LIBRARIES[imp.lib].doc); }
-        else if (imp.kind === 'module') { md.appendCodeblock(`import "${imp.path}";`, 'bytelite'); md.appendMarkdown(`\`${imp.resolved}\``); }
+        if (imp.kind === 'library') { md.appendCodeblock(`import "${imp.lib}";`, 'bytevite'); md.appendMarkdown(LIBRARIES[imp.lib].doc); }
+        else if (imp.kind === 'module') { md.appendCodeblock(`import "${imp.path}";`, 'bytevite'); md.appendMarkdown(`\`${imp.resolved}\``); }
         else return null;
         return new vscode.Hover(md, svc.range(an, n.pathStart, n.pathEnd));
       }
@@ -45,7 +45,7 @@ class HoverProvider {
         const declared = sym.type || '?';
         if (narrowed && narrowed !== declared) {
           const md = new vscode.MarkdownString();
-          md.appendCodeblock(`(narrowed) ${sym.mutable ? 'var' : 'let'} ${sym.name}: ${narrowed}`, 'bytelite');
+          md.appendCodeblock(`(narrowed) ${sym.mutable ? 'var' : 'let'} ${sym.name}: ${narrowed}`, 'bytevite');
           md.appendMarkdown(`Inside this branch \`${sym.name}\` is treated as \`${narrowed}\` (declared as \`${declared}\`).`);
           return new vscode.Hover(md, svc.range(an, hit.start, hit.end));
         }
@@ -60,7 +60,7 @@ class HoverProvider {
       if (d) {
         const md = new vscode.MarkdownString();
         md.appendMarkdown(`**${tok.value}** — ${d.detail || 'type'}\n\n${d.doc}`);
-        if (d.example) md.appendCodeblock(d.example, 'bytelite');
+        if (d.example) md.appendCodeblock(d.example, 'bytevite');
         return new vscode.Hover(md, svc.range(an, tok.start, tok.end));
       }
       const op = OPERATORS && OPERATORS[tok.value];
@@ -71,7 +71,7 @@ class HoverProvider {
 }
 
 function register(ctx, service) {
-  ctx.subscriptions.push(vscode.languages.registerHoverProvider({ language: 'bytelite' }, new HoverProvider(service)));
+  ctx.subscriptions.push(vscode.languages.registerHoverProvider({ language: 'bytevite' }, new HoverProvider(service)));
 }
 
 module.exports = { register, HoverProvider };

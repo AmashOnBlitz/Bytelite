@@ -1,10 +1,10 @@
-; Bytelite installer. Lives in <repo>\installer\. Build with build-installer.ps1 (or .cmd).
+; Bytevite installer. Lives in <repo>\installer\. Build with build-installer.ps1 (or .cmd).
 ; Version / publisher come from installer\config\app.psd1 via build-installer.ps1 (config\release.generated.iss).
 ; The fallback below only applies if you compile this file directly in the Inno IDE.
 #if FileExists(AddBackslash(SourcePath) + "config\release.generated.iss")
   #include "config\release.generated.iss"
 #else
-  #define AppName    "Bytelite"
+  #define AppName    "Bytevite"
   #define AppVersion "1.1.0"
   #define Publisher  "Amash Shafi Jami"
 #endif
@@ -28,14 +28,14 @@ LicenseFile=LICENSE
 Compression=lzma2/ultra64
 SolidCompression=yes
 OutputDir=output
-OutputBaseFilename=Bytelite-Setup-{#AppVersion}
-SetupIconFile=..\Icons\bytelite_logo.ico
-UninstallDisplayIcon={app}\bytelite_logo.ico
+OutputBaseFilename=Bytevite-Setup-{#AppVersion}
+SetupIconFile=..\Icons\bytevite_logo.ico
+UninstallDisplayIcon={app}\bytevite_logo.ico
 WizardStyle=modern
 
 [Tasks]
-Name: "addpath"; Description: "Add Bytelite to PATH (PowerShell, cmd, Developer prompts)"
-Name: "assoc";   Description: "Associate .byt files with Bytelite (icon + ""Build with Bytelite"" right-click)"
+Name: "addpath"; Description: "Add Bytevite to PATH (PowerShell, cmd, Developer prompts)"
+Name: "assoc";   Description: "Associate .byt files with Bytevite (icon + ""Build with Bytevite"" right-click)"
 Name: "assoc\vscode"; Description: "Open .byt files in VS Code on double-click (otherwise Notepad)"; Check: HaveVSCode
 
 [Files]
@@ -43,27 +43,27 @@ Name: "assoc\vscode"; Description: "Open .byt files in VS Code on double-click (
 Source: "{#InstallSrc}\bin\*";   DestDir: "{app}\bin";   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#InstallSrc}\lib\*";   DestDir: "{app}\lib";   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#InstallSrc}\share\*"; DestDir: "{app}\share"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#SysrootSrc}\*"; DestDir: "{app}\share\bytelite\sysroot"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\Icons\byteliteFile.ico";  DestDir: "{app}"; Flags: ignoreversion
-Source: "..\Icons\bytelite_logo.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SysrootSrc}\*"; DestDir: "{app}\share\bytevite\sysroot"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\Icons\byteviteFile.ico";  DestDir: "{app}"; Flags: ignoreversion
+Source: "..\Icons\bytevite_logo.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 ; .byt -> ProgID
-Root: HKA; Subkey: "Software\Classes\.byt"; ValueType: string; ValueData: "Bytelite.Source"; Flags: uninsdeletevalue; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\.byt"; ValueType: string; ValueData: "Bytevite.Source"; Flags: uninsdeletevalue; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\.byt"; ValueName: "Content Type"; ValueType: string; ValueData: "text/plain"; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source"; ValueType: string; ValueData: "Bytelite Source File"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\DefaultIcon"; ValueType: string; ValueData: "{app}\byteliteFile.ico,0"; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source"; ValueType: string; ValueData: "Bytevite Source File"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\DefaultIcon"; ValueType: string; ValueData: "{app}\byteviteFile.ico,0"; Tasks: assoc
 ; Default action (double-click)
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell"; ValueType: string; ValueData: "open"; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell\open\command"; ValueType: string; ValueData: """{code:VSCodePath}"" ""%1"""; Tasks: assoc\vscode
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell\open\command"; ValueType: string; ValueData: "notepad.exe ""%1"""; Tasks: assoc; Check: not IsTaskSelected('assoc\vscode')
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell"; ValueType: string; ValueData: "open"; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell\open\command"; ValueType: string; ValueData: """{code:VSCodePath}"" ""%1"""; Tasks: assoc\vscode
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell\open\command"; ValueType: string; ValueData: "notepad.exe ""%1"""; Tasks: assoc; Check: not IsTaskSelected('assoc\vscode')
 ; Right-click verbs
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell\build"; ValueType: string; ValueData: "Build with Bytelite"; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell\build"; ValueName: "Icon"; ValueType: string; ValueData: "{app}\bytelite_logo.ico"; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell\build\command"; ValueType: string; ValueData: "cmd.exe /k """"{app}\bin\bytelite.exe"" build ""%1"""""; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell\vscode"; ValueType: string; ValueData: "Open with VS Code"; Tasks: assoc; Check: HaveVSCode
-Root: HKA; Subkey: "Software\Classes\Bytelite.Source\shell\vscode\command"; ValueType: string; ValueData: """{code:VSCodePath}"" ""%1"""; Tasks: assoc; Check: HaveVSCode
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell\build"; ValueType: string; ValueData: "Build with Bytevite"; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell\build"; ValueName: "Icon"; ValueType: string; ValueData: "{app}\bytevite_logo.ico"; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell\build\command"; ValueType: string; ValueData: "cmd.exe /k """"{app}\bin\bytevite.exe"" build ""%1"""""; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell\vscode"; ValueType: string; ValueData: "Open with VS Code"; Tasks: assoc; Check: HaveVSCode
+Root: HKA; Subkey: "Software\Classes\Bytevite.Source\shell\vscode\command"; ValueType: string; ValueData: """{code:VSCodePath}"" ""%1"""; Tasks: assoc; Check: HaveVSCode
 
 [Icons]
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"

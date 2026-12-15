@@ -19,7 +19,7 @@
 #include <thread>
 #include <vector>
 
-namespace bytelite::welcome {
+namespace bytevite::welcome {
 	namespace {
 		using Microsoft::WRL::ComPtr;
 
@@ -34,10 +34,10 @@ namespace bytelite::welcome {
 
 		constexpr UINT WMEXTENSIONSTATE = WM_APP + 1;
 
-		constexpr const wchar_t* WINDOWCLASS = L"ByteliteWelcomeWindow";
-		constexpr const wchar_t* EXTENSIONID = L"AmashShafiJami.bytelite";
-		constexpr const wchar_t* MARKETPLACEURL = L"https://marketplace.visualstudio.com/items?itemName=AmashShafiJami.bytelite";
-		constexpr const wchar_t* VSCODEURL = L"vscode:extension/AmashShafiJami.bytelite";
+		constexpr const wchar_t* WINDOWCLASS = L"ByteviteWelcomeWindow";
+		constexpr const wchar_t* EXTENSIONID = L"AmashShafiJami.bytevite";
+		constexpr const wchar_t* MARKETPLACEURL = L"https://marketplace.visualstudio.com/items?itemName=AmashShafiJami.bytevite";
+		constexpr const wchar_t* VSCODEURL = L"vscode:extension/AmashShafiJami.bytevite";
 
 		constexpr UINT32 BACKGROUND = 0xFFFFFF;
 		constexpr UINT32 BAR = 0xF0F0F0;
@@ -218,7 +218,7 @@ namespace bytelite::welcome {
 				DWORD exitCode = 1;
 				if (RunHidden(CliCommand(cli, L"--list-extensions"), output, exitCode) &&
 					exitCode == 0 &&
-					ToLower(output).find("amashshafijami.bytelite") != std::string::npos)
+					ToLower(output).find("amashshafijami.bytevite") != std::string::npos)
 					state = ExtensionState::Installed;
 			}
 			PostMessageW(window, WMEXTENSIONSTATE, static_cast<WPARAM>(state), 0);

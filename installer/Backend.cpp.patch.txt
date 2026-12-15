@@ -5,7 +5,7 @@ In src/backend/Backend.cpp, add this inside the anonymous namespace (after FindC
 	void ApplyBundledSysroot()
 	{
 		namespace fs = std::filesystem;
-		const fs::path sr = GetInstallRoot() / "share" / "bytelite" / "sysroot";
+		const fs::path sr = GetInstallRoot() / "share" / "bytevite" / "sysroot";
 		if (!fs::exists(sr / "crt" / "include")) return;
 
 		auto prepend = [](const char* var, const std::string& add) {

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ByteLite parser. A tolerant port of src/frontend/Parser.cpp:
+ * ByteVite parser. A tolerant port of src/frontend/Parser.cpp:
  * same grammar, same error messages, same panic-mode recovery, but every node carries
  * source offsets and half-written declarations are kept so the editor still knows about them.
  */

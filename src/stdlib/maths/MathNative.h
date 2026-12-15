@@ -6,7 +6,7 @@
 #include <numeric>
 #include "../../runtime/NativeRegistry.h"
 
-namespace bytelite::math {
+namespace bytevite::math {
 
 	inline long long Abs(long long x) {
 		if (x == std::numeric_limits<long long>::min())
@@ -106,6 +106,6 @@ namespace bytelite::math {
 		return radians * (180.0 / std::numbers::pi_v<double>);
 	}
 
-}  // namespace bytelite::math
+}  // namespace bytevite::math
 
 #endif // !MATHNATIVE_H

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ByteLite lexer. Mirrors src/frontend/Lexer.cpp so the editor agrees with the compiler.
+ * ByteVite lexer. Mirrors src/frontend/Lexer.cpp so the editor agrees with the compiler.
  * Pure Node: no VS Code dependency.
  *
  * Token.type is the literal text for keywords/punctuation ('let', '->', '..'),

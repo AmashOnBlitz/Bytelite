@@ -1,7 +1,7 @@
-# RunByteliteTest.cmake
+# RunByteviteTest.cmake
 # Usage:
-#   cmake -DCLI=<bytelite exe> -DSOURCE=<.byt file> -DEXPECTED_EXIT=<code>
-#         -DEXPECTED_OUTPUT=<string> -DOBJECT_DIR=<tmp dir> -P RunByteliteTest.cmake
+#   cmake -DCLI=<bytevite exe> -DSOURCE=<.byt file> -DEXPECTED_EXIT=<code>
+#         -DEXPECTED_OUTPUT=<string> -DOBJECT_DIR=<tmp dir> -P RunByteviteTest.cmake
 
 file(MAKE_DIRECTORY ${OBJECT_DIR})
 

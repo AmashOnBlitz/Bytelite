@@ -21,9 +21,9 @@ class Lenses {
       const range = new vscode.Range(line, 0, line, 0);
       const isMain = sym.kind === 'function' && sym.name === 'main';
       if (isMain && cfg.get('codeLens.run')) {
-        lenses.push(new vscode.CodeLens(range, { title: '$(play) Run', command: 'bytelite.buildRun', arguments: [doc.uri] }));
-        lenses.push(new vscode.CodeLens(range, { title: '$(tools) Build', command: 'bytelite.build', arguments: [doc.uri] }));
-        lenses.push(new vscode.CodeLens(range, { title: '$(file-code) Emit IR', command: 'bytelite.emitIr', arguments: [doc.uri] }));
+        lenses.push(new vscode.CodeLens(range, { title: '$(play) Run', command: 'bytevite.buildRun', arguments: [doc.uri] }));
+        lenses.push(new vscode.CodeLens(range, { title: '$(tools) Build', command: 'bytevite.build', arguments: [doc.uri] }));
+        lenses.push(new vscode.CodeLens(range, { title: '$(file-code) Emit IR', command: 'bytevite.emitIr', arguments: [doc.uri] }));
       }
       if (!isMain && cfg.get('codeLens.references') && sym.kind !== 'variable') {
         const lens = new vscode.CodeLens(range);
@@ -45,7 +45,7 @@ class Lenses {
     const n = found.length;
     lens.command = {
       title: n === 1 ? '1 reference' : `${n} references`,
-      command: 'bytelite.showReferences',
+      command: 'bytevite.showReferences',
       arguments: [d.uri, lens.range.start, found],
     };
     return lens;
@@ -155,7 +155,7 @@ class Semantic {
 }
 
 function register(ctx, service) {
-  const sel = { language: 'bytelite' };
+  const sel = { language: 'bytevite' };
   const lenses = new Lenses(service);
   ctx.subscriptions.push(
     vscode.languages.registerCodeLensProvider(sel, lenses),

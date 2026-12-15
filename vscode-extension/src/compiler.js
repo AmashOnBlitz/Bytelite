@@ -1,5 +1,5 @@
 'use strict';
-/** Runs the real `bytelite` executable. Nothing here touches the editor, so it is easy to test. */
+/** Runs the real `bytevite` executable. Nothing here touches the editor, so it is easy to test. */
 const cp = require('child_process');
 const path = require('path');
 
@@ -22,7 +22,7 @@ function outputPath(file, outputDir) {
   return path.join(outputDir || path.dirname(file), exe);
 }
 
-/** Arguments for `bytelite build`. `opts`: { output, optimization, debug, emitIr, extra[] } */
+/** Arguments for `bytevite build`. `opts`: { output, optimization, debug, emitIr, extra[] } */
 function buildArgs(file, opts = {}) {
   const args = ['build', file];
   if (opts.optimization) args.push('-' + opts.optimization);
@@ -43,7 +43,7 @@ function run(exe, args, { cwd, timeout = 60000 } = {}) {
     const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } finish({ code: -1, stdout, stderr, error: 'the compiler timed out' }); }, timeout);
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
-    child.on('error', (e) => finish({ code: -1, stdout, stderr, error: e.code === 'ENOENT' ? `could not start '${exe}' — set it with "ByteLite: Set Compiler Path"` : e.message }));
+    child.on('error', (e) => finish({ code: -1, stdout, stderr, error: e.code === 'ENOENT' ? `could not start '${exe}' — set it with "ByteVite: Set Compiler Path"` : e.message }));
     child.on('close', (code) => finish({ code, stdout, stderr }));
   });
 }

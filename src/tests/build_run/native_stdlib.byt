@@ -6,7 +6,7 @@ import "prelude";
 //   - math.sqrt, math.sin, math.abs (native double/long long functions)
 //   - prelude.toString, prelude.print (string conversion bridge + overload)
 // Each of these calls goes through the generated shim, which uses the
-// precompiled bytelite_runtime for MakeString / bl_native_panic etc.
+// precompiled bytevite_runtime for MakeString / bl_native_panic etc.
 fn main() -> Int
 {
 	print(math.sqrt(9.0));
