@@ -1,5 +1,5 @@
 'use strict';
-/** The colorful Home panel in the ByteVite sidebar. */
+/** The colorful Home panel in the Bytevite sidebar. */
 const vscode = require('vscode');
 const crypto = require('crypto');
 const { homeHtml } = require('./html');
@@ -13,9 +13,9 @@ class HomeView {
     this.view = view;
     view.webview.options = { enableScripts: true };
     view.webview.onDidReceiveMessage((m) => {
-      if (m.type === 'setting') { if (['menu.suggest', 'menu.openOnFileOpen'].includes(m.key)) vscode.workspace.getConfiguration('bytevite').update(m.key, !!m.value, vscode.ConfigurationTarget.Global); }
+      if (m.type === 'setting') { if (['menu.suggest', 'menu.openOnFileOpen'].includes(m.key)) vscode.workspace.getConfiguration('Bytevite').update(m.key, !!m.value, vscode.ConfigurationTarget.Global); }
       else if (m.type === 'run') vscode.commands.executeCommand(m.command);
-      else if (m.type === 'panel') vscode.commands.executeCommand('bytevite.menuPanel');
+      else if (m.type === 'panel') vscode.commands.executeCommand('Bytevite.menuPanel');
     });
     view.onDidDispose(() => { this.view = null; });
     this.render();
@@ -44,11 +44,11 @@ class HomeView {
 function register(ctx, service) {
   const home = new HomeView(service);
   ctx.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('bytevite.home', home),
+    vscode.window.registerWebviewViewProvider('Bytevite.home', home),
     vscode.window.onDidChangeActiveTextEditor(() => home.render()),
     state.buildEvent.event(() => home.render()),
     vscode.languages.onDidChangeDiagnostics(() => home.render()),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('bytevite')) home.render(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('Bytevite')) home.render(); }),
   );
   return home;
 }

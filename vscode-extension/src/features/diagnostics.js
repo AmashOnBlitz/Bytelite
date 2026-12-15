@@ -10,8 +10,8 @@ class Diagnostics {
   constructor(service, output) {
     this.service = service;
     this.output = output;
-    this.live = vscode.languages.createDiagnosticCollection('bytevite');
-    this.real = vscode.languages.createDiagnosticCollection('bytevite-compiler');
+    this.live = vscode.languages.createDiagnosticCollection('Bytevite');
+    this.real = vscode.languages.createDiagnosticCollection('Bytevite-compiler');
     this.timers = new Map();
     this.running = new Map();
   }
@@ -20,13 +20,13 @@ class Diagnostics {
   toVs(an, d) {
     const r = this.service.range(an, d.start, d.end);
     const v = new vscode.Diagnostic(r, d.message, SEV[d.severity]);
-    v.source = 'bytevite'; v.code = d.code;
+    v.source = 'Bytevite'; v.code = d.code;
     if (d.tags && d.tags.includes('unnecessary')) v.tags = [vscode.DiagnosticTag.Unnecessary];
     return v;
   }
 
   checkNow(doc) {
-    if (doc.languageId !== 'bytevite' || doc.uri.scheme !== 'file') return;
+    if (doc.languageId !== 'Bytevite' || doc.uri.scheme !== 'file') return;
     const cfg = this.service.cfg();
     if (!cfg.get('diagnostics.live')) { this.live.delete(doc.uri); return; }
     const an = this.service.analysis(doc);
@@ -47,7 +47,7 @@ class Diagnostics {
   recheckAll() { for (const d of vscode.workspace.textDocuments) this.checkNow(d); }
 
   // ---------------------------------------------------------------- compiler
-  /** Run `bytevite build <file> --emit-ir` and show what it reports. Returns the compiler result. */
+  /** Run `Bytevite build <file> --emit-ir` and show what it reports. Returns the compiler result. */
   async runCompiler(doc) {
     const svc = this.service, cfg = svc.cfg();
     const file = doc.uri.fsPath;
@@ -72,7 +72,7 @@ class Diagnostics {
       const t = doc.lineAt(Math.min(line, doc.lineCount - 1)).text;
       const m = /^[A-Za-z_0-9]+/.exec(t.slice(col));
       const v = new vscode.Diagnostic(new vscode.Range(line, col, line, col + (m ? m[0].length : 1)), d.message, SEV[d.severity]);
-      v.source = 'bytevite (compiler)'; v.code = d.stage;
+      v.source = 'Bytevite (compiler)'; v.code = d.stage;
       out.push(v);
     }
     this.real.set(doc.uri, out);
@@ -80,7 +80,7 @@ class Diagnostics {
   }
 
   async onSave(doc) {
-    if (doc.languageId !== 'bytevite') return;
+    if (doc.languageId !== 'Bytevite') return;
     this.checkNow(doc);
     if (this.service.cfg().get('diagnostics.compiler') !== 'onSave') { this.real.delete(doc.uri); return; }
     const key = doc.uri.toString();
@@ -96,7 +96,7 @@ class Diagnostics {
     sub.push(vscode.workspace.onDidChangeTextDocument((e) => { this.real.delete(e.document.uri); this.schedule(e.document); }));
     sub.push(vscode.workspace.onDidSaveTextDocument((d) => this.onSave(d)));
     sub.push(vscode.workspace.onDidCloseTextDocument((d) => { this.live.delete(d.uri); this.real.delete(d.uri); }));
-    sub.push(vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('bytevite')) this.recheckAll(); }));
+    sub.push(vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('Bytevite')) this.recheckAll(); }));
     this.recheckAll();
   }
 }

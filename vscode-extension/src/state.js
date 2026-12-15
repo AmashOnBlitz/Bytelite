@@ -1,22 +1,22 @@
 'use strict';
-/** Remembers the last ByteVite editor, so menu clicks still know which file you meant while a panel has focus. */
+/** Remembers the last Bytevite editor, so menu clicks still know which file you meant while a panel has focus. */
 const vscode = require('vscode');
 const state = { doc: null, panelColumn: null, lastBuild: null, buildEvent: new vscode.EventEmitter() };
 
 function track(ctx) {
-  const pick = (ed) => { if (ed && ed.document.languageId === 'bytevite' && ed.document.uri.scheme === 'file') state.doc = ed.document; };
+  const pick = (ed) => { if (ed && ed.document.languageId === 'Bytevite' && ed.document.uri.scheme === 'file') state.doc = ed.document; };
   pick(vscode.window.activeTextEditor);
   ctx.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(pick));
 }
 
-/** The file a command should act on: explicit uri > active editor > last ByteVite editor. */
+/** The file a command should act on: explicit uri > active editor > last Bytevite editor. */
 function targetDoc(arg) {
   if (arg && arg.fsPath) {
     const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === arg.fsPath);
     if (open) return open;
   }
   const ed = vscode.window.activeTextEditor;
-  if (ed && ed.document.languageId === 'bytevite') return ed.document;
+  if (ed && ed.document.languageId === 'Bytevite') return ed.document;
   return state.doc && !state.doc.isClosed ? state.doc : null;
 }
 

@@ -143,12 +143,12 @@ function page({ nonce, cspSource, body }) {
 const toggle = (key, on, label, tip) => `<label class="toggle" title="${esc(tip)}"><input type="checkbox" data-setting="${esc(key)}"${on ? ' checked' : ''}><span class="track"></span><span class="lbl">${esc(label)}</span></label>`;
 const prefsHtml = (p) => (p ? `<section class="group"><h2>Preferences</h2><div class="list">${toggle('menu.suggest', p.suggest, 'Remind me about this panel', 'Occasional tip while the panel is closed')}${toggle('menu.openOnFileOpen', p.auto, 'Open automatically with .byt files', 'Open when a .byt file is active, close for other files')}</div></section>` : '');
 const row = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
-const compilerRow = (p) => row('Compiler', `<span class="pathrow"><span class="path" title="${esc(p)}">${esc(p)}</span><button class="item link" data-cmd="bytevite.setCompilerPath" title="Change compiler path">Change</button></span>`);
+const compilerRow = (p) => row('Compiler', `<span class="pathrow"><span class="path" title="${esc(p)}">${esc(p)}</span><button class="item link" data-cmd="Bytevite.setCompilerPath" title="Change compiler path">Change</button></span>`);
 
 /** The floating menu panel. */
 function menuHtml({ nonce, cspSource, hasEditor, file, compiler, diag, diagState, build, prefs }) {
   const body = `<header><div><h1>${esc(TEXT.menuTitle)}</h1><p class="tag">${esc(TEXT.menuTagline)}</p></div></header>
-<dl class="status">${file ? row('File', esc(file)) : ''}${diag ? row('Problems', `<span class="dot ${diagState}"></span>${esc(diag)}`) : ''}${build ? row('Last build', `<span class="dot ${build.state}"></span>${esc(build.text)}`) : ''}${compilerRow(compiler || 'bytevite')}</dl>
+<dl class="status">${file ? row('File', esc(file)) : ''}${diag ? row('Problems', `<span class="dot ${diagState}"></span>${esc(diag)}`) : ''}${build ? row('Last build', `<span class="dot ${build.state}"></span>${esc(build.text)}`) : ''}${compilerRow(compiler || 'Bytevite')}</dl>
 <div class="toolbar"><input id="q" placeholder="Search actions" aria-label="Search actions"><button class="item link" data-act="popout" title="Move this panel into its own window">${icon('window')}<span class="lbl">Pop out</span></button></div>
 ${buttons(hasEditor)}<p class="empty" id="none">No matching actions.</p>${prefsHtml(prefs)}`;
   return page({ nonce, cspSource, body });

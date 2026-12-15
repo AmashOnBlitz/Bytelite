@@ -85,12 +85,12 @@ function textMateRules(colors) {
   const rules = [];
   for (const c of CATEGORIES) {
     if (!c.scopes.length || !colors[c.id]) continue;
-    rules.push({ name: `bytevite-managed:${c.id}`, scope: c.scopes, settings: { foreground: colors[c.id], ...(c.italic ? { fontStyle: 'italic' } : {}) } });
+    rules.push({ name: `Bytevite-managed:${c.id}`, scope: c.scopes, settings: { foreground: colors[c.id], ...(c.italic ? { fontStyle: 'italic' } : {}) } });
   }
   // a few deliberate font styles that make the colors easier to read
-  rules.push({ name: 'bytevite-managed:style', scope: ['invalid.deprecated.type.byt'], settings: { foreground: colors.invalid, fontStyle: 'underline strikethrough' } });
-  rules.push({ name: 'bytevite-managed:style-interp', scope: ['punctuation.section.interpolation.begin.byt', 'punctuation.section.interpolation.end.byt'], settings: { foreground: colors.interpolation, fontStyle: 'bold' } });
-  rules.push({ name: 'bytevite-managed:style-self', scope: ['variable.language.self.byt'], settings: { foreground: colors.selfKeyword, fontStyle: 'italic' } });
+  rules.push({ name: 'Bytevite-managed:style', scope: ['invalid.deprecated.type.byt'], settings: { foreground: colors.invalid, fontStyle: 'underline strikethrough' } });
+  rules.push({ name: 'Bytevite-managed:style-interp', scope: ['punctuation.section.interpolation.begin.byt', 'punctuation.section.interpolation.end.byt'], settings: { foreground: colors.interpolation, fontStyle: 'bold' } });
+  rules.push({ name: 'Bytevite-managed:style-self', scope: ['variable.language.self.byt'], settings: { foreground: colors.selfKeyword, fontStyle: 'italic' } });
   return rules;
 }
 

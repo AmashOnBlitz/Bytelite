@@ -1,5 +1,5 @@
 'use strict';
-/** The menu: a floating panel (default) or a quick-pick, chosen by `bytevite.menu.style`. */
+/** The menu: a floating panel (default) or a quick-pick, chosen by `Bytevite.menu.style`. */
 const vscode = require('vscode');
 const crypto = require('crypto');
 const { MENU, TEXT } = require('../config/ui');
@@ -15,7 +15,7 @@ class MenuPanel {
   constructor(service) { this.panel = null; this.service = service; }
 
   async show() {
-    const cfg = vscode.workspace.getConfiguration('bytevite');
+    const cfg = vscode.workspace.getConfiguration('Bytevite');
     if (this.panel) { this.panel.reveal(undefined, true); this.render(); return; }
     if (this.creating) return;
     this.creating = true;
@@ -29,14 +29,14 @@ class MenuPanel {
         column = vscode.ViewColumn.Two;
       }
       if (this.panel) return;
-      this.panel = vscode.window.createWebviewPanel('bytevite.menu', TEXT.menuTitle, { viewColumn: column, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true });
+      this.panel = vscode.window.createWebviewPanel('Bytevite.menu', TEXT.menuTitle, { viewColumn: column, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true });
     } finally { this.creating = false; }
     state.panelColumn = this.panel.viewColumn || null;
     this.panel.onDidDispose(() => { this.panel = null; state.panelColumn = null; });
     this.panel.onDidChangeViewState((e) => { state.panelColumn = e.webviewPanel.viewColumn || null; });
     this.panel.webview.onDidReceiveMessage(async (m) => {
       if (m.type === 'popout') { await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow'); return; }
-      if (m.type === 'setting') { if (PREFS.includes(m.key)) await vscode.workspace.getConfiguration('bytevite').update(m.key, !!m.value, vscode.ConfigurationTarget.Global); return; }
+      if (m.type === 'setting') { if (PREFS.includes(m.key)) await vscode.workspace.getConfiguration('Bytevite').update(m.key, !!m.value, vscode.ConfigurationTarget.Global); return; }
       if (m.type !== 'run' || !MENU.some((i) => i.command === m.command)) return;
       // the panel stays open; the command runs against the user's file, not this panel
       await vscode.commands.executeCommand(m.command);
@@ -52,7 +52,7 @@ class MenuPanel {
     this.panel.webview.html = menuHtml({
       nonce: n, cspSource: this.panel.webview.cspSource, hasEditor: hasEditor(),
       file: doc ? require('path').basename(doc.uri.fsPath) : '', compiler: this.service ? this.service.compilerPath() : '', ...summaries(doc),
-      prefs: { suggest: vscode.workspace.getConfiguration('bytevite').get('menu.suggest'), auto: vscode.workspace.getConfiguration('bytevite').get('menu.openOnFileOpen') },
+      prefs: { suggest: vscode.workspace.getConfiguration('Bytevite').get('menu.suggest'), auto: vscode.workspace.getConfiguration('Bytevite').get('menu.openOnFileOpen') },
     });
   }
 }
@@ -72,16 +72,16 @@ async function quickPick() {
 function register(ctx, service) {
   const panel = new MenuPanel(service);
   ctx.subscriptions.push(
-    vscode.commands.registerCommand('bytevite.menu', () => (vscode.workspace.getConfiguration('bytevite').get('menu.style') === 'quickPick' ? quickPick() : panel.show())),
-    vscode.commands.registerCommand('bytevite.menuPanel', () => panel.show()),
-    vscode.commands.registerCommand('bytevite.menuQuickPick', () => quickPick()),
-    vscode.commands.registerCommand('bytevite.menuWindow', async () => { panel.show(); await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow'); }),
+    vscode.commands.registerCommand('Bytevite.menu', () => (vscode.workspace.getConfiguration('Bytevite').get('menu.style') === 'quickPick' ? quickPick() : panel.show())),
+    vscode.commands.registerCommand('Bytevite.menuPanel', () => panel.show()),
+    vscode.commands.registerCommand('Bytevite.menuQuickPick', () => quickPick()),
+    vscode.commands.registerCommand('Bytevite.menuWindow', async () => { panel.show(); await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow'); }),
     vscode.window.onDidChangeActiveTextEditor(() => panel.render()),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('bytevite')) panel.render(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('Bytevite')) panel.render(); }),
     state.buildEvent.event(() => panel.render()),
     vscode.languages.onDidChangeDiagnostics(() => { clearTimeout(panel.timer); panel.timer = setTimeout(() => panel.render(), 250); }),
   );
-  // Open the panel when a .byt file opens; close it when you switch to a non-ByteVite file or no .byt file is open.
+  // Open the panel when a .byt file opens; close it when you switch to a non-Bytevite file or no .byt file is open.
   let auto = false, opening = false;
   let switches = 0, lastDoc = null, threshold = 3;
   let kind = null; // kind of the last real file you were in: 'byt' | 'other'
@@ -99,10 +99,10 @@ function register(ctx, service) {
     if (!ed) return; // focus moved to a webview (e.g. the panel itself): not a file switch
     const doc = ed.document;
     if (doc.uri.scheme !== 'file') return; // scratch tabs such as IR / AST output never count
-    if (doc.languageId !== 'bytevite') { kind = 'other'; evaluateClose(); return; }
+    if (doc.languageId !== 'Bytevite') { kind = 'other'; evaluateClose(); return; }
     kind = 'byt';
     clearTimeout(closeTimer);
-    const cfg = vscode.workspace.getConfiguration('bytevite');
+    const cfg = vscode.workspace.getConfiguration('Bytevite');
     if (!auto && !panel.panel && cfg.get('menu.openOnFileOpen') && cfg.get('menu.style') !== 'quickPick') {
       auto = true; opening = true;
       setTimeout(() => { opening = false; if (!panel.panel) panel.show(); }, 150);
@@ -114,13 +114,13 @@ function register(ctx, service) {
   };
   /** Gentle reminder, every 3-4 switches between .byt files while the panel is closed. */
   async function suggest() {
-    const cfg = vscode.workspace.getConfiguration('bytevite');
+    const cfg = vscode.workspace.getConfiguration('Bytevite');
     if (panel.panel || !cfg.get('menu.suggest')) return;
-    const pick = await vscode.window.showInformationMessage('Tip: the ByteVite panel puts Build & Run, Stop, problems and compiler status one click away.', 'Open Panel', 'Not now', "Don't remind me");
+    const pick = await vscode.window.showInformationMessage('Tip: the Bytevite panel puts Build & Run, Stop, problems and compiler status one click away.', 'Open Panel', 'Not now', "Don't remind me");
     if (pick === 'Open Panel') panel.show();
     else if (pick === "Don't remind me") await cfg.update('menu.suggest', false, vscode.ConfigurationTarget.Global);
   }
-  // opening the panel by hand while in a non-ByteVite file keeps it open until your next file switch
+  // opening the panel by hand while in a non-Bytevite file keeps it open until your next file switch
   const origShow = panel.show.bind(panel);
   panel.show = () => { if (!opening && kind !== 'byt') kind = 'manual'; return origShow(); };
   onEditor(vscode.window.activeTextEditor);

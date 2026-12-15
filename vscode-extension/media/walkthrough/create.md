@@ -1,11 +1,11 @@
 ## Create a program
 
-Run **ByteVite: New File…** and choose a template (Hello World, Class demo, Math demo...).
+Run **Bytevite: New File…** and choose a template (Hello World, Class demo, Math demo...).
 Every program needs an entry point:
 
-```bytevite
+```Bytevite
 fn main() -> Int {
-    print("Hello, ByteVite!");
+    print("Hello, Bytevite!");
     return 0;
 }
 ```

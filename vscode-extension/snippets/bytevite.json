@@ -43,10 +43,10 @@
     ]
   },
   "Class": {
-    "prefix": "class",
-    "description": "Reference type with a basic init",
+    "prefix": "Class",
+    "description": "Reference type with a basic init (keyword: Class)",
     "body": [
-      "class ${1:Name} {",
+      "Class ${1:Name} {",
       "\tfn init($2) {",
       "\t\t$0",
       "\t}",
@@ -54,10 +54,10 @@
     ]
   },
   "Struct": {
-    "prefix": "struct",
-    "description": "Value type",
+    "prefix": "Struct",
+    "description": "Value type (keyword: Struct)",
     "body": [
-      "struct ${1:Name} {",
+      "Struct ${1:Name} {",
       "\t$0",
       "}"
     ]
@@ -290,7 +290,7 @@
     "description": "Complete hello-world program",
     "body": [
       "fn main() -> Int {",
-      "\tprint(\"Hello, ${1:ByteVite}!\");",
+      "\tprint(\"Hello, ${1:Bytevite}!\");",
       "\treturn 0;",
       "}"
     ]

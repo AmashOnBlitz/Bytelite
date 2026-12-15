@@ -273,7 +273,7 @@ function contextAt(tokens, offset) {
         if (u.type === ')') depth++;
         else if (u.type === '(') depth--;
         if (depth > 0) continue;
-        if (u.type === 'class' || u.type === 'struct') { kind = 'type'; name = tokens[j + 1] ? tokens[j + 1].value : null; break; }
+        if (u.type === 'Class' || u.type === 'Struct') { kind = 'type'; name = tokens[j + 1] ? tokens[j + 1].value : null; break; }
         if (u.type === 'fn' || u.value === 'operator') { kind = 'fn'; break; }
       }
       stack.push({ kind, name });

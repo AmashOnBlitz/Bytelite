@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Everything the editor knows about the ByteVite standard library, mirrored from
+ * Everything the editor knows about the Bytevite standard library, mirrored from
  * src/stdlib/{prelude,maths,random}. Signatures are written like the language writes them.
  */
 

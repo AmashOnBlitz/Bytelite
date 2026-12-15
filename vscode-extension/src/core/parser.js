@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ByteVite parser. A tolerant port of src/frontend/Parser.cpp:
+ * Bytevite parser. A tolerant port of src/frontend/Parser.cpp:
  * same grammar, same error messages, same panic-mode recovery, but every node carries
  * source offsets and half-written declarations are kept so the editor still knows about them.
  */
@@ -67,7 +67,7 @@ class Parser {
       const sp = this.pos, sd = this.depth, sb = this.blockDepth;
       try {
         if (this.check('fn') || this.check('native')) body.push(this.parseFunction());
-        else if (this.check('struct') || this.check('class')) body.push(this.parseTypeDecl());
+        else if (this.check('Struct') || this.check('Class')) body.push(this.parseTypeDecl());
         else if (this.check('import')) body.push(this.parseImport());
         else if (this.check('let') || this.check('var')) body.push(this.declaration());
         else this.fail(this.cur, 'statements must be inside a function');
@@ -91,7 +91,7 @@ class Parser {
   synchronize() {
     let braces = 0;
     const stops = new Set(['let', 'var', 'if', 'while', 'for', 'fn', 'return', 'break', 'native',
-      'struct', 'class', 'import', 'private', 'continue']);
+      'Struct', 'Class', 'import', 'private', 'continue']);
     while (!this.atEnd()) {
       if (braces === 0 && this.pos > 0 && this.prev.type === ';') return;
       if (braces === 0 && stops.has(this.cur.type)) return;
@@ -219,7 +219,7 @@ class Parser {
 
   parseTypeDecl() {
     const kw = this.advance();
-    const isClass = kw.type === 'class';
+    const isClass = kw.type === 'Class';
     const nameTok = this.expect('ident', 'expected a type name');
     const decl = {
       kind: 'TypeDecl', isClass, name: nameTok.value, nameStart: nameTok.start, nameEnd: nameTok.end,
@@ -235,7 +235,7 @@ class Parser {
       try {
         const privTok = this.check('private') ? this.advance() : null;
         if (this.check('fn')) {
-          if (!isClass) this.fail(this.cur, 'structs cannot have methods; use a class');
+          if (!isClass) this.fail(this.cur, 'Structs cannot have methods; use a Class');
           const m = this.parseFunction(true);
           m.isPrivate = !!privTok; if (privTok) m.start = privTok.start;
           m.owner = decl.name;
@@ -300,7 +300,7 @@ class Parser {
     else if (t === 'break') r = this.parseJump('Break', "expected ';' after break");
     else if (t === 'continue') r = this.parseJump('Continue', "expected ';' after continue");
     else if (t === 'for') r = this.parseFor();
-    else if (t === 'struct' || t === 'class') this.fail(this.cur, 'structs and classes can only be declared at the top level');
+    else if (t === 'Struct' || t === 'Class') this.fail(this.cur, 'Structs and Classes can only be declared at the top level');
     else if (t === 'import') this.fail(this.cur, 'imports can only appear at the top level');
     else r = this.simpleStatement(true);
     this.depth--;

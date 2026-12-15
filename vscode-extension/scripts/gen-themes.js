@@ -75,11 +75,11 @@ function theme(name, kind, c) {
 
 const outDir = path.join(__dirname, '..', 'themes');
 fs.mkdirSync(outDir, { recursive: true });
-fs.writeFileSync(path.join(outDir, 'bytevite-neon-color-theme.json'), JSON.stringify(theme('ByteVite Neon', 'dark', resolvePalette('neon', 'dark')), null, 2));
-fs.writeFileSync(path.join(outDir, 'bytevite-daylight-color-theme.json'), JSON.stringify(theme('ByteVite Daylight', 'light', resolvePalette('neon', 'light')), null, 2));
+fs.writeFileSync(path.join(outDir, 'Bytevite-neon-color-theme.json'), JSON.stringify(theme('Bytevite Neon', 'dark', resolvePalette('neon', 'dark')), null, 2));
+fs.writeFileSync(path.join(outDir, 'Bytevite-daylight-color-theme.json'), JSON.stringify(theme('Bytevite Daylight', 'light', resolvePalette('neon', 'light')), null, 2));
 
 // Midnight: same structure as Neon, re-skinned with a calmer navy chrome and a soft blue accent.
-const night = theme('ByteVite Midnight', 'dark', resolvePalette('midnight', 'dark'));
+const night = theme('Bytevite Midnight', 'dark', resolvePalette('midnight', 'dark'));
 const swap = { '#0F1020': '#0B1020', '#151733': '#10172B', '#1C1F45': '#18213D', '#0B0C19': '#080C18', '#0C0D1C': '#0A0F1E', '#FF5C9E': '#7AA2F7',
   '#1A1D40': '#121A33', '#2B2468': '#1E2F5E', '#7A1FA2': '#1F3A8A', '#3B1F6B': '#1B2A55', '#262A58': '#1D2647', '#4D5599': '#3A4A82', '#FF7AB3': '#9DBBFF', '#12142E': '#0E1630' };
 for (const k of Object.keys(night.colors)) {
@@ -88,15 +88,15 @@ for (const k of Object.keys(night.colors)) {
 }
 night.colors['editor.selectionBackground'] = '#2A3F7A99';
 night.colors['editor.lineHighlightBackground'] = '#121A33';
-fs.writeFileSync(path.join(outDir, 'bytevite-midnight-color-theme.json'), JSON.stringify(night, null, 2));
+fs.writeFileSync(path.join(outDir, 'Bytevite-midnight-color-theme.json'), JSON.stringify(night, null, 2));
 
 // Paper: a calm, low-contrast-glare light theme (warm off-white, muted ink colors, soft blue accent).
-const paper = theme('ByteVite Paper', 'light', resolvePalette('midnight', 'light'));
+const paper = theme('Bytevite Paper', 'light', resolvePalette('midnight', 'light'));
 const pmap = { D6247A: '3F6FD0', FBF9FF: 'F8F6F1', F1ECFB: 'EEEBE4', E6DEF7: 'E3DFD6', F0E9FF: 'F0EDE6', CDB8F5: 'BFD0F2', EFE8FB: 'EEEBE4', F5F1FD: 'F3F0EA',
   '8E3FCB': '3F6FD0', E8408F: '5584E6', DCCFF7: 'D6E0F7', E9DEFB: 'E0E8F8', CDBFEA: 'D8D3C8', E2D8F5: 'E6E2D8', B9A5E6: 'C4BFB2', '7A6FB0': '8A9099', '7A7FA3': '8A8F9E', '1F2A44': '2B3245' };
 for (const k of Object.keys(paper.colors)) {
   const v = paper.colors[k];
   if (typeof v === 'string') paper.colors[k] = v.replace(/#([0-9A-Fa-f]{6})/g, (m, h) => (pmap[h.toUpperCase()] ? '#' + pmap[h.toUpperCase()] : m));
 }
-fs.writeFileSync(path.join(outDir, 'bytevite-paper-color-theme.json'), JSON.stringify(paper, null, 2));
+fs.writeFileSync(path.join(outDir, 'Bytevite-paper-color-theme.json'), JSON.stringify(paper, null, 2));
 console.log('themes generated');

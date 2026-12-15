@@ -21,9 +21,9 @@ class Lenses {
       const range = new vscode.Range(line, 0, line, 0);
       const isMain = sym.kind === 'function' && sym.name === 'main';
       if (isMain && cfg.get('codeLens.run')) {
-        lenses.push(new vscode.CodeLens(range, { title: '$(play) Run', command: 'bytevite.buildRun', arguments: [doc.uri] }));
-        lenses.push(new vscode.CodeLens(range, { title: '$(tools) Build', command: 'bytevite.build', arguments: [doc.uri] }));
-        lenses.push(new vscode.CodeLens(range, { title: '$(file-code) Emit IR', command: 'bytevite.emitIr', arguments: [doc.uri] }));
+        lenses.push(new vscode.CodeLens(range, { title: '$(play) Run', command: 'Bytevite.buildRun', arguments: [doc.uri] }));
+        lenses.push(new vscode.CodeLens(range, { title: '$(tools) Build', command: 'Bytevite.build', arguments: [doc.uri] }));
+        lenses.push(new vscode.CodeLens(range, { title: '$(file-code) Emit IR', command: 'Bytevite.emitIr', arguments: [doc.uri] }));
       }
       if (!isMain && cfg.get('codeLens.references') && sym.kind !== 'variable') {
         const lens = new vscode.CodeLens(range);
@@ -45,7 +45,7 @@ class Lenses {
     const n = found.length;
     lens.command = {
       title: n === 1 ? '1 reference' : `${n} references`,
-      command: 'bytevite.showReferences',
+      command: 'Bytevite.showReferences',
       arguments: [d.uri, lens.range.start, found],
     };
     return lens;
@@ -101,7 +101,7 @@ const TYPES = ['namespace', 'struct', 'class', 'function', 'method', 'parameter'
 
 /** Keyword token -> semantic token type, so each family of keywords (and `self`) gets its own color. */
 const KEYWORD_KIND = {
-  let: 'declKeyword', var: 'declKeyword', fn: 'declKeyword', struct: 'declKeyword', class: 'declKeyword', native: 'declKeyword', operator: 'declKeyword', private: 'declKeyword',
+  let: 'declKeyword', var: 'declKeyword', fn: 'declKeyword', Struct: 'declKeyword', Class: 'declKeyword', native: 'declKeyword', operator: 'declKeyword', private: 'declKeyword',
   if: 'controlKeyword', else: 'controlKeyword', for: 'controlKeyword', while: 'controlKeyword', in: 'controlKeyword', break: 'controlKeyword', continue: 'controlKeyword', return: 'controlKeyword',
   import: 'importKeyword', and: 'logicalKeyword', or: 'logicalKeyword', not: 'logicalKeyword', as: 'castKeyword', self: 'selfKeyword',
 };
@@ -155,7 +155,7 @@ class Semantic {
 }
 
 function register(ctx, service) {
-  const sel = { language: 'bytevite' };
+  const sel = { language: 'Bytevite' };
   const lenses = new Lenses(service);
   ctx.subscriptions.push(
     vscode.languages.registerCodeLensProvider(sel, lenses),

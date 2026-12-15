@@ -5,5 +5,6 @@ scripts/**
 **/*.ts
 .gitignore
 *.vsix
+dist
 dist/**
 node_modules/**

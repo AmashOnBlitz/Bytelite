@@ -4,12 +4,12 @@ const { TEXT } = require('../config/ui');
 
 function register(ctx, service) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  item.command = 'bytevite.menu';
-  item.name = 'ByteVite';
+  item.command = 'Bytevite.menu';
+  item.name = 'Bytevite';
 
   const update = () => {
     const ed = vscode.window.activeTextEditor;
-    if (!service.cfg().get('statusBar.enabled') || !ed || ed.document.languageId !== 'bytevite') { item.hide(); return; }
+    if (!service.cfg().get('statusBar.enabled') || !ed || ed.document.languageId !== 'Bytevite') { item.hide(); return; }
     const all = vscode.languages.getDiagnostics(ed.document.uri);
     const e = all.filter((d) => d.severity === vscode.DiagnosticSeverity.Error).length;
     const w = all.filter((d) => d.severity === vscode.DiagnosticSeverity.Warning).length;
@@ -22,7 +22,7 @@ function register(ctx, service) {
     item,
     vscode.window.onDidChangeActiveTextEditor(update),
     vscode.languages.onDidChangeDiagnostics(update),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('bytevite')) update(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('Bytevite')) update(); }),
   );
   update();
   return { item, update };

@@ -175,7 +175,7 @@ class CodeActions {
 }
 
 function register(ctx, service) {
-  ctx.subscriptions.push(vscode.languages.registerCodeActionsProvider({ language: 'bytevite' }, new CodeActions(service), {
+  ctx.subscriptions.push(vscode.languages.registerCodeActionsProvider({ language: 'Bytevite' }, new CodeActions(service), {
     providedCodeActionKinds: [QF, vscode.CodeActionKind.SourceOrganizeImports],
   }));
 }

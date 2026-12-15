@@ -1,5 +1,5 @@
 {
-  "name": "ByteVite",
+  "name": "Bytevite",
   "scopeName": "source.byt",
   "fileTypes": [
     "byt"
@@ -77,7 +77,7 @@
           }
         },
         {
-          "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(Struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.type.struct.byt"
@@ -88,7 +88,7 @@
           }
         },
         {
-          "match": "\\b(class)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(Class)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.type.class.byt"

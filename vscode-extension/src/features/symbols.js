@@ -100,10 +100,10 @@ class SymbolsProvider {
 }
 
 function register(ctx, service) {
-  const sel = { language: 'bytevite' };
+  const sel = { language: 'Bytevite' };
   const p = new SymbolsProvider(service);
   ctx.subscriptions.push(
-    vscode.languages.registerDocumentSymbolProvider(sel, p, { label: 'ByteVite' }),
+    vscode.languages.registerDocumentSymbolProvider(sel, p, { label: 'Bytevite' }),
     vscode.languages.registerWorkspaceSymbolProvider(p),
     vscode.languages.registerFoldingRangeProvider(sel, p),
     vscode.languages.registerDocumentLinkProvider(sel, p),

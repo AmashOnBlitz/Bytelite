@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ByteVite lexer. Mirrors src/frontend/Lexer.cpp so the editor agrees with the compiler.
+ * Bytevite lexer. Mirrors src/frontend/Lexer.cpp so the editor agrees with the compiler.
  * Pure Node: no VS Code dependency.
  *
  * Token.type is the literal text for keywords/punctuation ('let', '->', '..'),
@@ -10,7 +10,7 @@
 const KEYWORDS = new Set([
   'let', 'var', 'fn', 'if', 'else', 'for', 'while', 'in', 'break', 'continue', 'return', 'import',
   'Int', 'Float', 'Bool', 'String', 'Void', 'true', 'false', 'and', 'or', 'not',
-  'native', 'as', 'struct', 'class', 'self', 'operator', 'private', 'null',
+  'native', 'as', 'Struct', 'Class', 'self', 'operator', 'private', 'null',
 ]);
 
 const TYPE_KEYWORDS = new Set(['Int', 'Float', 'Bool', 'String', 'Void']);

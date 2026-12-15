@@ -2,7 +2,7 @@
 
 ## 1.5.2
 
-- **Struct fields can no longer have an initial value.** `struct Vec { var y: Float = 0.5; }` is now
+- **Struct fields can no longer have an initial value.** `Struct Vec { var y: Float = 0.5; }` is now
   an error (`struct-field-init`). The compiler ignores that `= value`, so the field really starts at
   its type's zero value (printing `0`, not `0.5`). The diagnostic says what the field will actually
   start as and offers a quick fix, *Remove the initial value of 'y'*. Set values at creation instead:
@@ -18,7 +18,7 @@ Fixes format-on-`;` and indent-aware clicking, which did not work in 1.5.0:
   VS Code API (`registerDocumentOnTypeFormattingEditProvider`; the real one is
   `registerOnTypeFormattingEditProvider`, and the provider method is `provideOnTypeFormattingEdits`).
   That threw during activation, so nothing registered after formatting (including the click handler)
-  ever ran. Features are now registered one by one, and any failure is logged to the *ByteVite*
+  ever ran. Features are now registered one by one, and any failure is logged to the *Bytevite*
   output channel instead of silently disabling the rest.
 - **Format on `;` / `}`** now returns minimal edits (a one-character insert for `var pi:Int;` ->
   `var pi: Int;`, only the leading whitespace for a misindented `let arTwo`) instead of replacing the
@@ -38,12 +38,12 @@ Editor polish — format-on-`;` and indent-aware clicking:
   just finished (and a couple of neighbours, since wrapped expressions can span lines). This is what
   turns `var pi:Int;` into `var pi: Int;` and snaps a misindented `let arTwo` forward to line up
   with `let arOne` as soon as the `;` lands. `editor.formatOnType` is now on by default for `.byt`
-  files (via `configurationDefaults`), and a new `bytevite.format.onType` toggle lets you turn it off
+  files (via `configurationDefaults`), and a new `Bytevite.format.onType` toggle lets you turn it off
   without touching the VS Code-wide setting.
 - **Indent-aware click**: clicking in the leading whitespace of an indented `.byt` line now places
   the caret at the first non-whitespace character instead of where the click landed. Clicks on
   actual code, drag selections, keyboard moves and blank lines are left alone. Gated by
-  `bytevite.editor.smartIndentClick` (default on).
+  `Bytevite.editor.smartIndentClick` (default on).
 
 ## 1.4.0
 
@@ -75,8 +75,8 @@ latest surface:
 
 ## 1.3.0
 
-- The menu panel closes itself when you switch to a non-ByteVite file (e.g. `.txt`) or no `.byt` file is open, and opens again when you return to a `.byt` file.
-- Friendly reminder every 3–4 switches between `.byt` files while the panel is closed; can be silenced (`bytevite.menu.suggest`).
+- The menu panel closes itself when you switch to a non-Bytevite file (e.g. `.txt`) or no `.byt` file is open, and opens again when you return to a `.byt` file.
+- Friendly reminder every 3–4 switches between `.byt` files while the panel is closed; can be silenced (`Bytevite.menu.suggest`).
 - Preferences toggles in the panel and Home sidebar: *Remind me about this panel* and *Open automatically with .byt files*.
 - The panel is created at its final slim size (no half-screen flash) and appears sooner after launch.
 
@@ -85,12 +85,12 @@ latest surface:
 Everything from the pre-release iterations, rolled up:
 
 - Redesigned Home sidebar and floating menu: theme-native colors, SVG icons, flat layout, Build & Run / Build buttons one per line, status rows (file, problems, last build, compiler path with a Change button).
-- Slim floating panel (`bytevite.menu.panelWidth`, default 28%) that stays open after actions and opens automatically once per session when a .byt file is opened (`bytevite.menu.openOnFileOpen`).
+- Slim floating panel (`Bytevite.menu.panelWidth`, default 28%) that stays open after actions and opens automatically once per session when a .byt file is opened (`Bytevite.menu.openOnFileOpen`).
 - IR / tokens / AST open as tabs in the panel's editor group.
-- Build & Run reuses a fresh executable and runs in one reusable, auto-cleared "ByteVite Run" terminal; all ByteVite tasks share one terminal (two terminals at most). New *Stop running program* command (Ctrl+Alt+.).
+- Build & Run reuses a fresh executable and runs in one reusable, auto-cleared "Bytevite Run" terminal; all Bytevite tasks share one terminal (two terminals at most). New *Stop running program* command (Ctrl+Alt+.).
 - Completions and library inserts keep the cursor inside `()`; `class` and `struct` snippets are minimal (class gets a basic `init`).
 - Highlighting: distinct `${ }` interpolation colors, semantic colors for `self` and keyword families.
-- New themes: ByteVite Midnight (dark) and ByteVite Paper (soft light); `.byt` files default to a larger editor font (`ByteVite: Set Editor Font Size…`).
+- New themes: Bytevite Midnight (dark) and Bytevite Paper (soft light); `.byt` files default to a larger editor font (`Bytevite: Set Editor Font Size…`).
 - Visible text-field cursor in light themes.
 
 ## 1.0.0

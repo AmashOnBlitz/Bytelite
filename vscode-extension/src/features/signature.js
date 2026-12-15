@@ -103,7 +103,7 @@ class SignatureProvider {
 
 function register(ctx, service) {
   const md = { triggerCharacters: ['(', ','], retriggerCharacters: [','] };
-  ctx.subscriptions.push(vscode.languages.registerSignatureHelpProvider({ language: 'bytevite' }, new SignatureProvider(service), md));
+  ctx.subscriptions.push(vscode.languages.registerSignatureHelpProvider({ language: 'Bytevite' }, new SignatureProvider(service), md));
 }
 
 module.exports = { register, SignatureProvider, candidates };

@@ -133,7 +133,7 @@ class CompletionProvider {
     }
     for (const f of this.bytFilesNear(doc, an)) {
       const it = new vscode.CompletionItem({ label: f.rel, description: f.origin === 'install' ? 'install dir' : 'file' }, K.File);
-      it.detail = f.origin === 'install' ? 'ByteVite install directory' : 'ByteVite file in your project';
+      it.detail = f.origin === 'install' ? 'Bytevite install directory' : 'Bytevite file in your project';
       it.documentation = md(`\`${f.file}\``);
       it.range = range; it.insertText = f.rel; it.filterText = f.rel;
       it.sortText = (already.has(f.rel) ? '9' : '1') + f.rel;
@@ -243,7 +243,7 @@ class CompletionProvider {
     if (allowVoid) { const v = new vscode.CompletionItem('Void', K.Struct); v.detail = 'no value'; v.documentation = md(TYPES.Void.doc); v.sortText = '0Void'; items.push(v); }
     for (const t of an.env.types.values()) {
       const it = new vscode.CompletionItem(t.name, t.kind === 'struct' ? K.Struct : K.Class);
-      it.detail = `${t.kind === 'struct' ? 'struct' : 'class'} ${t.name}`; it.documentation = describeSymbol(t); it.sortText = '1' + t.name; items.push(it);
+      it.detail = `${t.kind === 'struct' ? 'Struct' : 'Class'} ${t.name}`; it.documentation = describeSymbol(t); it.sortText = '1' + t.name; items.push(it);
       // Nullable variant for user types too.
       const nit = new vscode.CompletionItem(t.name + '?', K.Struct);
       nit.detail = `nullable ${t.kind} ${t.name}`; nit.documentation = md(`A \`${t.name}\` (or \`null\`). Use \`?.\` and \`??\` to work with it.`); nit.sortText = '1' + t.name + '?'; items.push(nit);
@@ -325,7 +325,7 @@ class CompletionProvider {
     const autoImport = this.service.cfg().get('completion.autoImport');
 
     // keywords
-    const topKw = ['fn', 'struct', 'class', 'import', 'let', 'var', 'native'];
+    const topKw = ['fn', 'Struct', 'Class', 'import', 'let', 'var', 'native'];
     const typeKw = ['var', 'let', 'fn', 'private'];
     const stmtKw = ['let', 'var', 'if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'null', 'and', 'or', 'not', 'as'];
     const kws = ctx.kind === 'top' ? topKw : ctx.kind === 'type' ? typeKw : stmtKw;
@@ -339,7 +339,7 @@ class CompletionProvider {
       const d = KEYWORDS[k];
       const it = new vscode.CompletionItem(k, K.Keyword);
       it.detail = d ? d.detail : 'keyword';
-      it.documentation = d ? md(`${d.doc}${d.example ? '\n\n```bytevite\n' + d.example + '\n```' : ''}`) : undefined;
+      it.documentation = d ? md(`${d.doc}${d.example ? '\n\n```Bytevite\n' + d.example + '\n```' : ''}`) : undefined;
       if (templates[k]) it.insertText = new vscode.SnippetString(templates[k]);
       it.sortText = '6' + k;
       push(it, 'kw:' + k);
@@ -380,7 +380,7 @@ class CompletionProvider {
     for (const t of an.env.types.values()) {
       const it = new vscode.CompletionItem(t.name, t.kind === 'struct' ? K.Struct : K.Class);
       const init = t.kind === 'struct' ? { params: t.fields.map((f) => ({ name: f.name, type: f.type })) } : (t.inits[0] || { params: [] });
-      it.detail = `${t.kind === 'struct' ? 'struct' : 'class'} ${t.name}`; it.documentation = describeSymbol(t);
+      it.detail = `${t.kind === 'struct' ? 'Struct' : 'Class'} ${t.name}`; it.documentation = describeSymbol(t);
       it.insertText = callSnippet(t.name, init.params); if (init.params.length) it.command = RETRIGGER_PARAMS;
       it.sortText = '4' + t.name; push(it, 't:' + t.name);
     }
@@ -415,7 +415,7 @@ class CompletionProvider {
 }
 
 function register(ctx, service) {
-  const sel = { language: 'bytevite' };
+  const sel = { language: 'Bytevite' };
   ctx.subscriptions.push(vscode.languages.registerCompletionItemProvider(sel, new CompletionProvider(service), '.', '?', '"', '/', ':', ' '));
 }
 
