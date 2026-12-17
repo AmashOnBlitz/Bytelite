@@ -8,20 +8,22 @@ Visual Studio Extension: Aabis
 
 ## Installation
 
-There are two ways to get Bytevite: download the installer, or build from source.
+There are two ways to get Bytevite: download the latest installer or build from source.
 
 ### Option 1: Installer
 
-Download from the [v1.1.1 release](https://github.com/AmashOnBlitz/Bytevite/releases/tag/v1.2.1):
+Download the latest release:
 
-| Platform | File |
+| Platform | Download |
 |---|---|
 | Windows (Microsoft Store, recommended) | [Get it on the Microsoft Store](https://apps.microsoft.com/detail/9p7h92lsm99l?hl=en-US&gl=US) |
-| Windows (x64) | [Bytevite-1.2.1-Windows-setup.exe](https://github.com/AmashOnBlitz/Bytevite/releases/download/v1.2.1/Bytevite-Setup-1.2.1.exe) |
-| macOS (Apple Silicon) | [Bytevite-1.2.1-macos-arm64.pkg](https://github.com/AmashOnBlitz/Bytevite/releases/download/v1.2.1/Bytevite-1.2.1-macos-arm64.pkg) |
+| Windows (x64) | [Bytevite Windows Installer](https://github.com/AmashOnBlitz/Bytevite/releases/latest/download/Bytevite-Setup.exe) |
+| macOS (Apple Silicon) | [Bytevite macOS Installer](https://github.com/AmashOnBlitz/Bytevite/releases/latest/download/Bytevite-macos-arm64.pkg) |
 | Linux | Coming soon |
 
-Run the file and follow the steps. On macOS, run `xcode-select --install` once if you don't have the Command Line Tools.
+[View all releases](https://github.com/AmashOnBlitz/Bytevite/releases)
+
+Run the installer and follow the steps. On macOS, run `xcode-select --install` once if you don't have the Command Line Tools.
 
 ### Option 2: Build from source
 
