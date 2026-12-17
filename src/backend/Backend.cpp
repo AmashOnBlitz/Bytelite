@@ -499,10 +499,10 @@ namespace {
 #ifdef _WIN32
 			if (!sysroot.present)
 				error += "\nhint: the bundled toolchain sysroot was not found at '" + sysroot.root +
-					"' and no Visual Studio install was usable. Reinstall Bytevite.";
+				"' and no Visual Studio install was usable. Reinstall Bytevite.";
 			else if (!sysroot.hasCxxHeaders)
 				error += "\nhint: the bundled sysroot at '" + sysroot.root +
-					"' is incomplete (crt\\include\\string is missing). Reinstall Bytevite.";
+				"' is incomplete (crt\\include\\string is missing). Reinstall Bytevite.";
 #endif
 			return false;
 		}
@@ -575,6 +575,8 @@ namespace {
 		argStorage.push_back(outputStr);
 		if (debug)
 			argStorage.push_back("-g");
+		if (flavor == "elf")
+			argStorage.push_back("-static");
 
 		std::vector<const char*> driverArgs;
 		for (const std::string& a : argStorage)
@@ -641,6 +643,10 @@ namespace {
 			ok = lld::macho::link(argv, llvm::nulls(), lldStream, false, false);
 		if (!ok) {
 			error = "in-process link failed: " + lldOut;
+			if (flavor == "elf")
+				error += "\nhint: static libraries are required (libc.a, libstdc++.a)."
+				"\n  Fedora/RHEL: dnf install glibc-static libstdc++-static"
+				"\n  Debian/Ubuntu: apt install build-essential";
 			return false;
 		}
 		return true;

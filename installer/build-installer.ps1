@@ -15,6 +15,11 @@
    -LlvmRoot <path>    LLVM/Clang install root (folder containing bin\clang.exe). Resolution order:
                        -LlvmRoot > $env:BYTELET_LLVM_ROOT > clang.exe on PATH > %ProgramFiles%\LLVM
                        > built-in default (C:\Amash\Programs\Environments\LLVM_CLANG).
+   -VcpkgRoot <path>   vcpkg install root (folder containing scripts\buildsystems\vcpkg.cmake).
+                       Resolution order: -VcpkgRoot > $env:VCPKG_ROOT > built-in default
+                       (C:\Amash\Programs\Environments\vcpkg) > common Windows locations.
+                       Sets VCPKG_ROOT and passes -DCMAKE_TOOLCHAIN_FILE / -DVCPKG_TARGET_TRIPLET
+                       to cmake so zlib / zstd / libxml2 are found from a plain shell.
    -Clean              Wipe out\windows\build\x64-release before configuring. Use this once after
                        switching compilers (e.g. after the "you have changed variables that require
                        your cache to be deleted" message) to stop CMake from re-running twice.
@@ -29,11 +34,22 @@ param(
     [string]$PfxPath,
     [string]$PfxPassword,
     [string]$LlvmRoot,
+    [string]$VcpkgRoot,
     [switch]$Clean
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 . "$here\package-common.ps1"
+
+# Polyfill: when launched from a pwsh 7 window, powershell.exe (5.1) inherits pwsh's PSModulePath and
+# can fail to autoload Import-PowerShellDataFile. Child scripts (build-msix.ps1) inherit this function too.
+if (-not (Get-Command Import-PowerShellDataFile -ErrorAction SilentlyContinue)) {
+    function Import-PowerShellDataFile {
+        param([Parameter(Mandatory, Position = 0)][string]$Path)
+        $text = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).ProviderPath)
+        & ([scriptblock]::Create($text))
+    }
+}
 $root = Split-Path $here -Parent
 Set-Location $root
 if ($NoInno -and $NoMsix) { throw "Nothing to do: both -NoInno and -NoMsix were given." }
@@ -105,9 +121,83 @@ if ($Clean -and (Test-Path $buildDir)) {
     Write-Host "Wiped $buildDir (-Clean)" -ForegroundColor Cyan
 }
 
+# 1c. Make vcpkg findable from a plain shell.
+# Same story as LLVM: VS IDE sets VCPKG_ROOT (and reads CMakePresets.json's toolchain file) in its
+# own environment; PowerShell doesn't. Without VCPKG_ROOT, vcpkg.cmake can still infer its root
+# from its own path, but if CMakePresets.json's CMAKE_TOOLCHAIN_FILE points at a path that the
+# stale cache doesn't agree with, the toolchain is silently dropped and zlib/zstd/libxml2 go missing.
+# Resolution: -VcpkgRoot > $env:VCPKG_ROOT > built-in default > common Windows locations.
+# IMPORTANT: the VS-bundled vcpkg (under Microsoft Visual Studio\<ver>\VC\vcpkg) is skipped —
+# it ships empty, with no packages installed, so cmake fails with 'zlib not found'.
+function Test-VcpkgUsable([string]$Path) {
+    if (-not (Test-Path "$Path\scripts\buildsystems\vcpkg.cmake")) { return $false }
+    # Skip the VS-bundled instance: it has vcpkg.cmake but no installed packages.
+    if ($Path -match 'Microsoft Visual Studio\\.*\\VC\\vcpkg') { return $false }
+    return $true
+}
+if (-not $VcpkgRoot -and $env:VCPKG_ROOT -and (Test-VcpkgUsable $env:VCPKG_ROOT)) {
+    $VcpkgRoot = $env:VCPKG_ROOT
+} elseif ($env:VCPKG_ROOT -and -not (Test-VcpkgUsable $env:VCPKG_ROOT)) {
+    Write-Warning "`$env:VCPKG_ROOT points at '$env:VCPKG_ROOT' which looks like the VS-bundled vcpkg (empty, no packages installed). Ignoring it."
+}
+if (-not $VcpkgRoot) {
+    foreach ($p in @(
+        'C:\Amash\Programs\Environments\vcpkg',
+        'C:\Amash\Programs\vcpkg',
+        'C:\vcpkg',
+        "${env:ProgramFiles}\vcpkg",
+        "${env:ProgramFiles(x86)}\vcpkg",
+        "$env:LocalAppData\Programs\vcpkg",
+        "$env:USERPROFILE\vcpkg",
+        "$env:USERPROFILE\source\vcpkg"
+    )) {
+        if ($p -and (Test-VcpkgUsable $p)) { $VcpkgRoot = $p; break }
+    }
+}
+$VcpkgTriplet = 'x64-windows-static'
+if ($VcpkgRoot) {
+    if (-not (Test-Path "$VcpkgRoot\scripts\buildsystems\vcpkg.cmake")) {
+        throw "-VcpkgRoot '$VcpkgRoot' doesn't contain scripts\buildsystems\vcpkg.cmake. Pass the vcpkg install root."
+    }
+    # Verify zlib + zstd are actually installed for the triplet, otherwise cmake fails with cryptic
+    # 'Could NOT find ZLIB' messages. This catches the common 'wrong vcpkg instance' mistake early.
+    $installedLib = "$VcpkgRoot\installed\$VcpkgTriplet\lib"
+    $missingPkgs = @()
+    if (-not ((Test-Path "$installedLib\zlib.lib") -or (Test-Path "$installedLib\zlibstatic.lib") -or (Test-Path "$installedLib\libzs.lib"))) { $missingPkgs += 'zlib' }
+    if (-not ((Test-Path "$installedLib\zstd.lib") -or (Test-Path "$installedLib\zstd_static.lib"))) { $missingPkgs += 'zstd' }
+    if ($missingPkgs.Count) {
+        $installArgs = ($missingPkgs | ForEach-Object { "$_`:$VcpkgTriplet" }) -join ' '
+        throw @"
+vcpkg at '$VcpkgRoot' is missing these packages for the $VcpkgTriplet triplet: $($missingPkgs -join ', ').
+Run:  cd '$VcpkgRoot'; .\vcpkg install $installArgs
+Or point at the vcpkg where you already installed them:  .\BUILD.cmd -VcpkgRoot 'C:\your\real\vcpkg'
+"@
+    }
+    [Environment]::SetEnvironmentVariable('VCPKG_ROOT', $VcpkgRoot, 'Process')
+    Write-Host "vcpkg root: $VcpkgRoot  (triplet: $VcpkgTriplet)" -ForegroundColor Cyan
+} else {
+    Write-Warning @(
+        "VCPKG_ROOT not set (or pointed at the empty VS-bundled vcpkg) and no usable vcpkg found in common locations."
+        "Pass -VcpkgRoot 'C:\path\to\vcpkg' (the folder containing scripts\buildsystems\vcpkg.cmake, where you ran 'vcpkg install zlib:x64-windows-static zstd:x64-windows-static')."
+    ) -join "`n"
+}
+
 # 2. Configure, build, install (once, shared by both packages)
 if (-not $SkipBuild) {
-    cmake --preset x64-release
+    $configureArgs = @('--preset', 'x64-release')
+    # Pass vcpkg's toolchain file and triplet explicitly so the build doesn't depend on whatever
+    # CMakePresets.json happens to have (or what a stale cache remembers). -D flags override presets.
+    if ($VcpkgRoot) {
+        $toolchain = "$VcpkgRoot\scripts\buildsystems\vcpkg.cmake"
+        $configureArgs += "-DCMAKE_TOOLCHAIN_FILE=$toolchain"
+        $configureArgs += "-DVCPKG_TARGET_TRIPLET=$VcpkgTriplet"
+    }
+    # CMake drops -DCMAKE_TOOLCHAIN_FILE when it discards a stale cache mid-configure (compiler
+    # "changed" from the preset's cl.exe to the full path) -> zlib/zstd/libxml2 "not found".
+    # Deleting only the cache (not the objects) up front avoids that; ninja still skips up-to-date files.
+    Remove-Item -Force -ErrorAction SilentlyContinue "$buildDir\CMakeCache.txt"
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$buildDir\CMakeFiles"
+    & cmake @configureArgs
     if ($LASTEXITCODE) { throw "configure failed" }
     cmake --build "$root\out\windows\build\x64-release"
     if ($LASTEXITCODE) { throw "build failed" }
