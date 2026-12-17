@@ -1,61 +1,81 @@
-# build-installer.ps1 - LLVM/Clang lookup fix for plain shells
+# Bytevite - A Small Programming Language Built in C++
 
-Patches the installer build script so it runs from plain PowerShell or the x64 Native Tools Command Prompt, not just from inside Visual Studio.
+Language Design & Development: Amash Shafi Jami (AmashOnBlitz)  
+Visual Studio Extension: Aabis
 
 > [!NOTE]
-> Without this patch, `build-installer.ps1` fails with `LLVM/Clang not found` the first time you run it from outside VS. The script loads `vcvars64.bat`, CMake detects the compiler switch, wipes the cache, and re-runs without the `BYTELET_LLVM_ROOT` env var that VS IDE sets for you.
+> This project has already past it first release, however, is having rapid changes.
 
-## What changed
+## Installation
 
-Only `build-installer.ps1`. Two new options, both with baked-in defaults so `BUILD.cmd` works with no flags on the maintainer's box:
+There are two ways to get Bytevite: download the installer, or build from source.
 
-| Flag | Default | What it does |
-|---|---|---|
-| `-LlvmRoot <path>` | `C:\Amash\Programs\Environments\LLVM_CLANG` | LLVM/Clang install root (folder containing `bin\clang.exe`). Sets `BYTELET_LLVM_ROOT` and `CMAKE_PREFIX_PATH` for the cmake process. |
-| `-Clean` | off | Wipes `out\windows\build\x64-release` before configuring. Use this once after switching compilers, to stop CMake from re-running twice. |
-| `-IsccPath <path>` | `C:\Amash\Apps\Temporary\Inno Setup 6\ISCC.exe` | Explicit `ISCC.exe`. Already auto-detected, now also falls back to the built-in default. |
+### Option 1: Installer
 
-`-LlvmRoot` resolution order: `-LlvmRoot` > `$env:BYTELET_LLVM_ROOT` > `clang.exe` on PATH > `%ProgramFiles%\LLVM` > built-in default.
+Download from the [v1.1.1 release](https://github.com/AmashOnBlitz/Bytevite/releases/tag/v1.1.1):
 
-## Run it
+| Platform | File |
+|---|---|
+| Windows (Microsoft Store, recommended) | [Get it on the Microsoft Store](https://apps.microsoft.com/detail/9p7h92lsm99l?hl=en-US&gl=US) |
+| Windows (x64) | [Bytevite-1.1.1-Windows-setup.exe](https://github.com/AmashOnBlitz/Bytevite/releases/download/v1.1.1/Bytevite-1.1.1-Windows-setup.exe) |
+| macOS (Apple Silicon) | [Bytevite-1.1.1-macos-arm64.pkg](https://github.com/AmashOnBlitz/Bytevite/releases/download/v1.1.1/Bytevite-1.1.1-macos-arm64.pkg) |
+| Linux | Coming soon |
+
+Run the file and follow the steps. On macOS, run `xcode-select --install` once if you don't have the Command Line Tools.
+
+### Option 2: Build from source
+
+Get the source, then run all commands below from the repo root (the folder with `CMakeLists.txt`):
+
+```
+git clone https://github.com/AmashOnBlitz/Bytevite.git
+cd Bytevite
+```
+
+#### Windows
+
+You need Visual Studio Build Tools (C++ workload), LLVM 19, CMake, Ninja, and vcpkg with zlib and zstd.
+
+- If you don't have Visual Studio Build Tools (2022 or newer): install them and tick **Desktop development with C++**.
+  e.g. `winget install Microsoft.VisualStudio.2022.BuildTools`, or get the latest from https://visualstudio.microsoft.com/downloads/ (Build Tools).
+- If you don't have LLVM: `winget install LLVM.LLVM`.
+- If you don't have CMake or Ninja: `winget install Kitware.CMake Ninja-build.Ninja`.
+- If you don't have vcpkg: `git clone https://github.com/microsoft/vcpkg`, then run `bootstrap-vcpkg.bat` inside it.
+- If you don't have zlib/zstd in vcpkg: `vcpkg install zlib:x64-windows-static zstd:x64-windows-static`.
+
+In `CMakePresets.json` (`windows-base`), point these at wherever you installed them:
+```
+CMAKE_TOOLCHAIN_FILE = <your vcpkg>/scripts/buildsystems/vcpkg.cmake
+BYTELET_LLVM_ROOT    = <your LLVM folder>
+LLD_DIR              = <your LLVM folder>/lib/cmake/lld
+```
+
+Then open the **x64 Native Tools Command Prompt for VS** (from your installed Visual Studio), go to the repo root, and run:
+```bat
+cmake --preset x64-release
+cmake --build out\windows\build\x64-release
+cmake --install out\windows\build\x64-release
+```
+The compiler is at `out\windows\install\x64-release\bin\bytevite.exe`.
+
+#### macOS
+
+- If you don't have the Command Line Tools: `xcode-select --install`.
+- If you don't have Homebrew: install it from https://brew.sh. The build script installs everything else (cmake, ninja, llvm, lld, zstd, zlib) for you.
 
 From the repo root:
-
-```bat
-build
+```bash
+chmod +x scripts/*.sh
+scripts/package_macos.sh
 ```
+The compiler is at `out/macos/stage/bytevite/bin/bytevite`.
 
-That's it. No flags needed on the maintainer's machine.
+#### Linux
 
-Override only what's different on another machine:
+Coming soon.
 
-```powershell
-.\BUILD.cmd -LlvmRoot "D:\LLVM" -IsccPath "D:\Inno Setup 6\ISCC.exe"
-```
-
-After a compiler switch (the `you have changed variables that require your cache to be deleted` message), run once with `-Clean`:
-
-```powershell
-.\BUILD.cmd -Clean
-```
-
-## Why it failed before
-
-The script loads `vcvars64.bat`, which puts `cl.exe` on PATH. The `x64-release` preset picks `cl.exe`. But the existing cache was made with a different compiler (the one VS IDE used), so CMake prints `you have changed variables that require your cache to be deleted`, wipes the cache, and re-runs. That second pass can't find LLVM because `BYTELET_LLVM_ROOT` isn't set in your shell.
-
-The first pass printed `LLVM version: 23.1.4` right before the failure. That's cached values from the previous run, not a fresh detection.
-
-## Files
-
-| File | Purpose |
-|---|---|
-| `build-installer.ps1` | Drop over your `installer\build-installer.ps1` |
-| `BUILD.cmd` | Unchanged, but included for completeness (already forwards `%*`) |
-
-## Check it works
+### Check it works
 
 ```
-build
+bytevite --version
 ```
-
-Should print `LLVM root: C:\Amash\Programs\Environments\LLVM_CLANG` and proceed to configure, build, install, and package.
