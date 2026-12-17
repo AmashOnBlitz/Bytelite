@@ -6,6 +6,9 @@ Visual Studio Extension: Aabis
 > [!NOTE]
 > This project has already past it first release, however, is having rapid changes.
 
+## Documentation 
+For documentation visit -> [Bytevite Documentation](https://bytevite.com/bytevite/docs/)
+
 ## Installation
 
 There are two ways to get Bytevite: download the latest installer or build from source.
