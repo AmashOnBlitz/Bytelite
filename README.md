@@ -1,4 +1,4 @@
-# Bytevite - A Small Programming Language Built in C++
+# Bytevite: A programming language engineered from the ground up in C++
 
 Language Design & Development: Amash Shafi Jami (AmashOnBlitz)  
 Visual Studio Extension: Aabis
