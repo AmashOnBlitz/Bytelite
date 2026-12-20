@@ -4,6 +4,12 @@
 #include "semantic/TypeTable.h"
 #include "runtime/NativeRegistry.h"
 #include "stdlib/StdLib.h"
+#include "stdlib/StdLibGen.h"
+#include "frontend/Lexer.h"
+#include "frontend/Parser.h"
+#include "semantic/FunctionTable.h"
+#include "semantic/SemanticAnalyzer.h"
+#include "diagnostics/Diagnostic.h"
 
 static int gChecks = 0;
 static int gFailures = 0;
@@ -81,11 +87,90 @@ static void TestStdLib()
 		  "math.sin(pi/2) == 1");
 }
 
+static void TestStdLibGen()
+{
+	NativeRegistry registry;
+	TypeTable types;
+	RegisterStdLib(registry, types);
+
+	for (const std::string& library : StdLibNames(registry)) {
+		const std::string source = GenerateLibrarySource(registry, library);
+		Lexer lexer(source);
+		std::vector<Token> tokens = lexer.Tokenize();
+		Parser parser(tokens);
+		std::vector<StatementPointer> program = parser.ParseProgram();
+		const std::string parses = "generated " + library + ".byt parses";
+		Check(lexer.errors().empty() && parser.Errors().empty(), parses.c_str());
+
+		std::size_t declared = 0;
+		for (auto& statement : program) {
+			auto* function = dynamic_cast<FunctionStatement*>(statement.get());
+			if (function && function->isNative) declared++;
+		}
+
+		std::size_t expected = 0;
+		for (const NativeFunction& f : registry.Functions()) {
+			if (f.library == library && !f.isMethod && !f.returnType->isNative) expected++;
+		}
+		const std::string counts = "generated " + library + ".byt declares every native fn";
+		Check(declared == expected, counts.c_str());
+	}
+}
+
+static bool AnalyzeSource(const std::string& source, NativeRegistry& registry, TypeTable& types, FunctionTable& functions)
+{
+	RegisterStdLib(registry, types);
+	DiagnosticList diags;
+	Lexer lexer(source);
+	std::vector<Token> tokens = lexer.Tokenize();
+	Parser parser(tokens);
+	std::vector<StatementPointer> program = parser.ParseProgram();
+	if (!lexer.errors().empty() || !parser.Errors().empty()) return false;
+
+	SemanticAnalyzer analyzer(types, registry, functions, diags, "test.byt");
+	analyzer.Analyze(program);
+	return !diags.HasErrors();
+}
+
+static void TestUserNative()
+{
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(AnalyzeSource(
+			"import cpp <cmath>;\nnative fn cbrt(a: Float) -> Float;\nfn main() -> Int { print(cbrt(27.0)); return 0; }\n",
+			registry, types, functions), "native fn with import cpp analyzes");
+		const NativeFunction* native = registry.FindExact("", "cbrt", { types.Float() });
+		Check(native != nullptr, "user native lands in the registry");
+		Check(native && native->cppHeader == "<cmath>", "user native keeps its header");
+		Check(native && native->cppCall == "cbrt", "user native calls the C++ name");
+	}
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(!AnalyzeSource(
+			"native fn cbrt(a: Float) -> Float;\nfn main() -> Int { return 0; }\n",
+			registry, types, functions), "native fn without import cpp is an error");
+	}
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(!AnalyzeSource(
+			"import cpp <vector>;\nnative fn bad(a: Int[]) -> Int;\nfn main() -> Int { return 0; }\n",
+			registry, types, functions), "native fn with an array parameter is an error");
+	}
+}
+
 int RunSelfTest()
 {
 	TestTypeTable();
 	TestScope();
 	TestStdLib();
+	TestStdLibGen();
+	TestUserNative();
 	if (gFailures == 0) {
 		std::cout << "ALL PASSED (" << gChecks << " checks)\n";
 		return 0;

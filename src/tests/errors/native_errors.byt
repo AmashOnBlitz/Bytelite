@@ -1,0 +1,14 @@
+import cpp <cmath>;
+
+native fn badArray(a: Int[]) -> Int;
+native fn badResult(a: Int) -> Int[];
+native fn main() -> Int;
+native fn operator+(a: Int, b: Int) -> Int;
+native fn dup(a: Int) -> Int;
+native fn dup(a: Int) -> Int;
+
+fn main() -> Int
+{
+	var x: Int = dup("text");
+	return 0;
+}

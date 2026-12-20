@@ -1,0 +1,6 @@
+3:8 native fn 'badArray': parameter 'a' is Int[], but only Int, Float, Bool and String can cross into C++
+4:8 native fn 'badResult' returns Int[], but only Void, Int, Float, Bool and String can cross into C++
+5:8 'main' cannot be a native fn; it has to be written in Bytevite
+6:8 'operator+' cannot be a native fn; it has to be written in Bytevite
+8:8 'dup(Int)' is already defined (first defined on line 7)
+12:15 no overload of 'dup' matches (String); candidates: dup(Int)

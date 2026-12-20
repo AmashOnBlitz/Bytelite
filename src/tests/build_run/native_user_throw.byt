@@ -1,0 +1,10 @@
+import cpp "native_user.h";
+
+// a C++ exception must not cross into Bytevite: it becomes a runtime error (exit 70)
+native fn checkedDiv(a: Int, b: Int) -> Int;
+
+fn main() -> Int
+{
+	print(checkedDiv(1, 0));
+	return 0;
+}

@@ -157,6 +157,11 @@ void SemanticAnalyzer::DeclareImports(std::vector<StatementPointer>& program)
 		auto* imp = dynamic_cast<ImportStatement*>(statement.get());
 		if (!imp) continue;
 
+		if (imp->isCpp) {
+			mCppHeaders.push_back(imp->isSystemHeader ? "<" + imp->path + ">" : "\"" + imp->path + "\"");
+			continue;
+		}
+
 		if (imp->isUserModule) {
 			mImported.insert(imp->path);
 			continue;
@@ -297,9 +302,9 @@ void SemanticAnalyzer::CheckClassInit()
 
 void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 {
-	if (function.isNative && !mAllowNative) {
+	if (function.isNative && mCppHeaders.empty()) {
 		Error(function.line, function.column,
-			  "'native fn' is only allowed in std libraries, not in your own code");
+			  "'native fn " + function.name + "' needs a C++ header to bind to; add import cpp \"header.h\"; at the top of the file");
 		return;
 	}
 
@@ -326,6 +331,28 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 		Error(function.line, function.column,
 			  "'" + function.name + "' is already the name of a type");
 		return;
+	}
+
+	if (function.isNative) {
+		if (function.name == "main" || function.name.rfind("operator", 0) == 0) {
+			Error(function.line, function.column,
+				  "'" + function.name + "' cannot be a native fn; it has to be written in Bytevite");
+			return;
+		}
+		for (std::size_t i = 0; i < params.size(); i++) {
+			if (!IsBorderType(params[i])) {
+				Error(function.line, function.column,
+					  "native fn '" + function.name + "': parameter '" + function.params[i].name + "' is "
+					  + params[i]->name + ", but only Int, Float, Bool and String can cross into C++");
+				return;
+			}
+		}
+		if (returnType != mTypes.Void() && !IsBorderType(returnType)) {
+			Error(function.line, function.column,
+				  "native fn '" + function.name + "' returns " + returnType->name
+				  + ", but only Void, Int, Float, Bool and String can cross into C++");
+			return;
+		}
 	}
 
 	if (function.name.rfind("operator", 0) == 0) {
@@ -368,6 +395,17 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 		return;
 	}
 
+	if (function.isNative) {
+		NativeFunction native;
+		native.name = function.name;
+		native.params = params;
+		native.returnType = returnType;
+		native.cppCall = function.name;
+		native.cppHeader = JoinCppHeaders();
+		mNatives.Add(native);
+		added->native = mNatives.FindExact("", function.name, params);
+	}
+
 	for (const FunctionSymbol* other : mFunctions.FindByName(function.name)) {
 		if (other == added) continue;
 		if (other->library.empty() || other->isMethod) continue;
@@ -382,6 +420,22 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 				+ "() when you intend to call the " + impl + " implementation.");
 	}
 	function.symbol = added;
+}
+
+bool SemanticAnalyzer::IsBorderType(const Type* type) const
+{
+	return type == mTypes.Int() || type == mTypes.Float()
+		|| type == mTypes.Bool() || type == mTypes.String();
+}
+
+std::string SemanticAnalyzer::JoinCppHeaders() const
+{
+	std::string joined;
+	for (const std::string& header : mCppHeaders) {
+		if (!joined.empty()) joined += ";";
+		joined += header;
+	}
+	return joined;
 }
 
 void SemanticAnalyzer::DeclareMethod(FunctionStatement& function, const Type* type)

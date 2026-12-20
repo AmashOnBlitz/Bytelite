@@ -132,7 +132,6 @@ namespace NT_GRAPHICS {
                     Point(-closest.X(), -closest.Y())
                 );
 
-                // No meaningful progress towards the origin can be made.
                 const double progress =
                     distanceSquared - Dot(support, closest);
 

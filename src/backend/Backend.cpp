@@ -537,12 +537,6 @@ namespace {
 		const std::string flavor = LldFlavorForTriple(t);
 
 #if LLVM_VERSION_MAJOR >= 21
-		// In LLVM 21+, clang::DiagnosticOptions is a plain (non-ref-counted)
-		// class: it no longer derives from RefCountedBase, so it cannot be
-		// stored in an llvm::IntrusiveRefCntPtr. CompilerInstance::createDiagnostics
-		// and TextDiagnosticPrinter both take it by reference, and DiagnosticsEngine
-		// holds a non-owning reference, so the object must outlive every use of
-		// `diags` below. Declaring it here (before `diags`) guarantees that.
 		auto diagOpts = std::make_unique<clang::DiagnosticOptions>();
 #else
 		llvm::IntrusiveRefCntPtr<clang::DiagnosticOptions> diagOpts =
@@ -623,8 +617,6 @@ namespace {
 			linkArgStorage.push_back("-lc++");
 		}
 		else if (flavor == "coff") {
-			// Bundled CRT / SDK import libraries, explicit so linking does not
-			// depend on %LIB% or on a Visual Studio install being discoverable.
 			for (const std::string& dir : GetBundledSysroot().lib)
 				linkArgStorage.push_back("/libpath:" + dir);
 		}

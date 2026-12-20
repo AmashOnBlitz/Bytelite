@@ -594,8 +594,12 @@ class ImportStatement : public Statement {
 public:
 	std::string path;
 	bool isUserModule = false;
+	bool isCpp = false;
+	bool isSystemHeader = false;
 	ImportStatement(std::string p, int l, int c) : Statement(l, c), path(std::move(p)) {}
 	OVERRIDE__TO_STRING__FUNCTION{
+		if (isCpp)
+			return isSystemHeader ? "(import-cpp <" + path + ">)" : "(import-cpp \"" + path + "\")";
 		return "(import \"" + path + "\")";
 	}
 };

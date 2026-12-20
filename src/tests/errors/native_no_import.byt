@@ -1,0 +1,7 @@
+native fn twice(a: Int) -> Int;
+
+fn main() -> Int
+{
+	print(twice(2));
+	return 0;
+}

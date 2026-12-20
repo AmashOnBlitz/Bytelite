@@ -947,6 +947,39 @@ StatementPointer Parser::ParseTypeDecl()
 StatementPointer Parser::ParseImport()
 {
 	const Token kw = Advance();
+
+	if (Check(TokenType::Identifier) && Current().lexeme == "cpp") {
+		Advance();
+		std::string header;
+		bool isSystem = false;
+
+		if (Check(TokenType::StringLiteral)) {
+			const Token text = Advance();
+			header = Unescape(text.lexeme.substr(1, text.lexeme.size() - 2));
+		}
+		else if (MatchAny({ TokenType::Less })) {
+			isSystem = true;
+			while (!Check(TokenType::Greater)) {
+				if (AtEnd() || Check(TokenType::Semicolon))
+					Fail(Current(), "expected '>' to close the C++ header name");
+				header += std::string(Advance().lexeme);
+			}
+			Advance();
+		}
+		else {
+			Fail(Current(), "import cpp needs a header, like import cpp \"util.h\"; or import cpp <vector>;");
+		}
+
+		if (header.empty())
+			Fail(Current(), "import cpp needs a header name");
+		ExpectSemicolon("expected ';' after import cpp");
+
+		auto imp = std::make_unique<ImportStatement>(header, kw.line, kw.column);
+		imp->isCpp = true;
+		imp->isSystemHeader = isSystem;
+		return imp;
+	}
+
 	if (!Check(TokenType::StringLiteral))
 		Fail(Current(), "import needs a plain string path, like import \"math\";");
 	const Token path = Advance();

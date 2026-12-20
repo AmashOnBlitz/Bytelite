@@ -27,6 +27,8 @@ public:
 private:
 	void Error(int line, int column, const std::string& message);
 	void Warning(int line, int column, const std::string& message);
+	bool IsBorderType(const Type* type) const;
+	std::string JoinCppHeaders() const;
 	bool IsError(const Type* type) const {
 		return type == mTypes.Error();
 	}
@@ -152,7 +154,7 @@ private:
 	std::vector<std::pair<TypeDeclStatement*, const Type*>> mDeclaredTypes;
 	int mNextSymbolId = 1;
 	const Type* mCurrentType = nullptr;
-	bool mAllowNative = false;
+	std::vector<std::string> mCppHeaders;
 	const Type* mCurrentReturnType = nullptr;
 	bool mInFunction = false;
 	int mLoopDepth = 0;

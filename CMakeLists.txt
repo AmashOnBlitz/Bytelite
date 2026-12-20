@@ -12,7 +12,7 @@ set(BYTELET_FILE_EXT  ".byt")
 set(BYTELET_CLI_NAME  "bytevite")
 
 project(${BYTELET_LANG_NAME}
-    VERSION 1.2.1
+    VERSION 1.1.1
     LANGUAGES C CXX
 )
 
@@ -438,6 +438,8 @@ else()
     )
 endif()
 
+set(BYTELET_GENERATED_STDLIB_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/stdlib")
+
 configure_file(
     src/BuildInfo.h.in
     generated/BuildInfo.h
@@ -478,6 +480,8 @@ add_executable(${BYTELET_CLI_NAME}
     src/runtime/NativeLibrary.cpp
     src/stdlib/StdLib.h
     src/stdlib/StdLib.cpp
+    src/stdlib/StdLibGen.h
+    src/stdlib/StdLibGen.cpp
     src/stdlib/prelude/PreludeLibrary.h
     src/stdlib/prelude/PreludeLibrary.cpp
     src/stdlib/prelude/PreludeNative.h
@@ -534,6 +538,13 @@ endif()
 target_include_directories(${BYTELET_CLI_NAME} PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+# Writes generated/stdlib/<library>.byt (native fn declarations) after every build
+add_custom_command(TARGET ${BYTELET_CLI_NAME} POST_BUILD
+    COMMAND ${BYTELET_CLI_NAME} --gen-stdlib "${BYTELET_GENERATED_STDLIB_DIR}"
+    COMMENT "Generating stdlib .byt files"
+    VERBATIM
 )
 
 target_include_directories(${BYTELET_CLI_NAME} SYSTEM PRIVATE
@@ -610,6 +621,13 @@ install(FILES
     DESTINATION share/bytevite/include/stdlib/random)
 
 install(DIRECTORY src/stdlib/
+    DESTINATION share/bytevite/stdlib
+    FILES_MATCHING PATTERN "*.byt")
+
+# stdlib/<library>.byt (native fn declarations) are generated from the NativeRegistry,
+# part of the build and of the install: nothing to run by hand
+install(CODE "execute_process(COMMAND \"$<TARGET_FILE:${BYTELET_CLI_NAME}>\" --gen-stdlib \"${BYTELET_GENERATED_STDLIB_DIR}\")")
+install(DIRECTORY "${BYTELET_GENERATED_STDLIB_DIR}/"
     DESTINATION share/bytevite/stdlib
     FILES_MATCHING PATTERN "*.byt")
 
@@ -760,6 +778,16 @@ bytevite_build_run_test(br_native_stdlib
     "3.0\n2.0\n1.0\n42\ntrue\n7\n"
 )
 
+bytevite_build_run_test(br_native_user
+    "src/tests/build_run/native_user.byt" 0
+    "42\n2.5\ntrue\nhey!\n"
+)
+
+bytevite_build_run_test(br_native_user_throw
+    "src/tests/build_run/native_user_throw.byt" 70
+    ""
+)
+
 bytevite_build_run_test(br_runtime_error
     "src/tests/build_run/runtime_error.byt" 70
     ""
@@ -788,6 +816,37 @@ bytevite_build_run_test(br_nullable_basic
 bytevite_build_run_test(br_named_struct_init
     "src/tests/build_run/named_struct_init.byt" 0
     "NAMED STRUCT INIT TESTS PASSED\n"
+)
+
+function(bytevite_error_test name source expected)
+    add_test(NAME ${name}
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:${BYTELET_CLI_NAME}>
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${source}
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/${expected}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunByteviteErrorTest.cmake
+    )
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "${BYTELET_TEST_ENV}")
+endfunction()
+
+bytevite_error_test(err_native_errors
+    "src/tests/errors/native_errors.byt"
+    "src/tests/errors/native_errors.expected")
+
+bytevite_error_test(err_native_no_import
+    "src/tests/errors/native_no_import.byt"
+    "src/tests/errors/native_no_import.expected")
+
+bytevite_error_test(err_native_parse
+    "src/tests/errors/native_parse.byt"
+    "src/tests/errors/native_parse.expected")
+
+# the stdlib .byt files come with the build, no separate step
+add_test(NAME stdlib_files_generated
+    COMMAND ${CMAKE_COMMAND}
+        -DFILE=${BYTELET_GENERATED_STDLIB_DIR}/prelude.byt
+        "-DMUST_CONTAIN=native fn print.a: Int. -> Void"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckFileContains.cmake
 )
 
 add_test(NAME installed_compiler_runs

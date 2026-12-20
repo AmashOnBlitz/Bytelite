@@ -1,0 +1,8 @@
+import cpp <cmath;
+import cpp;
+import cpp "";
+
+fn main() -> Int
+{
+	return 0;
+}

@@ -1,0 +1,2 @@
+1:8 'native fn twice' needs a C++ header to bind to; add import cpp "header.h"; at the top of the file
+5:8 unknown function 'twice'

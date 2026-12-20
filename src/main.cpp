@@ -18,6 +18,7 @@
 #include "semantic/FunctionTable.h"
 #include "semantic/SemanticAnalyzer.h"
 #include "stdlib/StdLib.h"
+#include "stdlib/StdLibGen.h"
 #include "backend/Backend.h"
 #include "backend/Shim.h"
 #include "backend/CodeGen.h"
@@ -88,6 +89,7 @@ namespace {
 			<< '\n'
 			<< "COMMANDS\n"
 			<< "  build <file" << FILEEXTENSION << ">  Compile to native executable\n"
+			<< "  --gen-stdlib [dir]        Write the stdlib .byt declaration files (default: ./stdlib)\n"
 			<< "  --version                 Print version information\n"
 			<< "  --help                    Display this help message\n"
 			<< '\n'
@@ -103,6 +105,7 @@ namespace {
 			<< "IMPORTS\n"
 			<< "  import \"math\";             Built-in or installed standard library\n"
 			<< "  import \"utils.byt\";        User module, relative to script\n"
+			<< "  import cpp \"util.h\";       C++ header for native fn (angle brackets for system headers)\n"
 			<< '\n'
 			<< "NOTE\n"
 			<< "  Run mode is not yet implemented.\n"
@@ -117,6 +120,8 @@ namespace {
 		std::stringstream buff;
 		buff << f.rdbuf();
 		out = buff.str();
+		if (out.size() >= 3 && out.compare(0, 3, "\xEF\xBB\xBF") == 0)
+			out.erase(0, 3);
 		return true;
 	}
 
@@ -230,6 +235,21 @@ namespace {
 				continue;
 			}
 
+			if (imp->isCpp) {
+				if (!imp->isSystemHeader) {
+					std::filesystem::path header(imp->path);
+					std::filesystem::path full = header.is_absolute() ? header : std::filesystem::path(baseDir) / header;
+					if (std::filesystem::exists(full))
+						imp->path = std::filesystem::weakly_canonical(full).generic_string();
+					else
+						diags.Add(Stage::Semantic, filePath, imp->line, imp->column,
+								  "cannot find C++ header '" + imp->path + "'; no such file in " + baseDir
+								  + " (system headers use angle brackets: import cpp <vector>;)");
+				}
+				entry.push_back(std::move(stmt));
+				continue;
+			}
+
 			if (IsNativeLibrary(natives, imp->path)) {
 				entry.push_back(std::move(stmt));
 				continue;
@@ -280,7 +300,6 @@ namespace {
 	}
 }
 
-[[nodiscard]]
 [[nodiscard]]
 int DumpTokens(const std::string& path) {
 	std::string source;
@@ -425,6 +444,23 @@ int DumpTypes(int argc, char* argv[])
 		<< (first == second ? "same pointer" : "different pointer")
 		<< '\n';
 
+	return EXITOK;
+}
+
+int GenerateStdLib(const std::string& directory)
+{
+	TypeTable types;
+	NativeRegistry natives;
+	RegisterStdLib(natives, types);
+
+	std::vector<std::string> written;
+	std::string error;
+	if (!WriteStdLibFiles(natives, directory, written, error)) {
+		std::cerr << "error: " << error << "\n";
+		return EXITSOFTWARE;
+	}
+	for (const std::string& path : written)
+		std::cout << "wrote " << path << "\n";
 	return EXITOK;
 }
 
@@ -614,6 +650,8 @@ int main(int argc, char* argv[]) {
 	}
 	if (arg == "--selftest")
 		return RunSelfTest();
+	if (arg == "--gen-stdlib")
+		return GenerateStdLib(argc > 2 ? argv[2] : "stdlib");
 
 	if (arg.starts_with("-")) {
 		std::cerr << "error: unknown option '" << arg << "'\n";
