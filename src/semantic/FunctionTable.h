@@ -20,6 +20,7 @@ struct FunctionSymbol {
 	const Type* owner = nullptr;
 	bool isMethod = false;
 	bool isPrivate = false;
+	bool isGenericInstance = false;
 
 	int line = 0;
 	int column = 0;

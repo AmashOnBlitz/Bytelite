@@ -105,6 +105,14 @@ ResolveResult ResolveCall(
 	if (tied.empty()) return result;
 
 	if (tied.size() > 1) {
+		std::vector<const FunctionSymbol*> plain;
+		for (const FunctionSymbol* function : tied) {
+			if (!function->isGenericInstance) plain.push_back(function);
+		}
+		if (!plain.empty()) tied = plain;
+	}
+
+	if (tied.size() > 1) {
 		std::vector<const FunctionSymbol*> kept;
 		for (const FunctionSymbol* function : tied) {
 			bool hidden = false;

@@ -1,5 +1,6 @@
 ﻿#ifndef SEMANTICANALYZER_H
 #define SEMANTICANALYZER_H
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -11,6 +12,24 @@
 #include "FunctionTable.h"
 #include "Scope.h"
 #include "TypeTable.h"
+
+struct GenericCandidate {
+	FunctionSymbol symbol;
+	FunctionStatement* generic = nullptr;
+	TypeBindings bindings;
+};
+
+struct PendingInstance {
+	StatementPointer function;
+	int line = 0;
+	int column = 0;
+	std::string where;
+};
+
+struct TypeOperand {
+	const Type* type = nullptr;
+	std::string category;
+};
 
 class SemanticAnalyzer {
 public:
@@ -47,6 +66,34 @@ private:
 	void DeclareFields();
 	void DeclareFunctions(std::vector<StatementPointer>& program);
 	void DeclareFunction(FunctionStatement& function);
+	void DeclareGeneric(FunctionStatement& function);
+	bool Deduce(
+		CallExpr& call,
+		FunctionStatement& generic,
+		const std::vector<const Type*>& argTypes,
+		GenericCandidate& out,
+		std::string& why
+	);
+	bool Unify(
+		const std::string& pattern,
+		const Type* actual,
+		const std::vector<std::string>& typeParams,
+		const std::set<std::string>& fixed,
+		TypeBindings& bindings,
+		std::map<std::string, std::size_t>& origin,
+		std::size_t argIndex,
+		std::string& why,
+		bool nested = false
+	);
+	bool IsNativeSpelling(
+		const std::string& name,
+		const std::vector<std::string>& typeParams
+	) const;
+	void WarnUnusedTypeParams(const FunctionStatement& function);
+	const FunctionSymbol* Realize(GenericCandidate& candidate, int line, int column);
+	const FunctionSymbol* RealizeNative(GenericCandidate& candidate);
+	void DrainInstances(std::vector<StatementPointer>& program);
+	std::string GenericSignature(const FunctionStatement& generic) const;
 	bool CheckOperatorDecl(
 		FunctionStatement& function,
 		const std::vector<const Type*>& params,
@@ -125,6 +172,14 @@ private:
 	const Type* CheckNullCoalesce(class NullCoalesceExpr& nc);
 	const Type* CheckNullAwareMember(class NullAwareMemberExpr& nam);
 	const Type* CheckStructLiteral(class StructLiteralExpr& sl);
+	const Type* CheckTypeExpr(TypeExpr& expr);
+
+	std::string UnknownTypeText(const std::string& name);
+	bool CategoryHolds(const std::string& category, const Type* type) const;
+	bool LooksLikeType(const Expression& expr);
+	bool IsTypeTest(const Expression& expr);
+	bool ReadTypeOperand(const Expression& expr, TypeOperand& out);
+	bool EvalTypeTest(const Expression& expr, bool& result);
 
 	const Type* BinaryResult(
 		const std::string& op,
@@ -162,5 +217,9 @@ private:
 	bool mReachable = true;
 	bool mInAssignTarget = false;
 	std::set<int> mNarrowed;
+	std::map<std::string, std::vector<FunctionStatement*>> mGenerics;
+	std::vector<PendingInstance> mPending;
+	std::string mInstanceNote;
+	int mInstanceCount = 0;
 };
 #endif

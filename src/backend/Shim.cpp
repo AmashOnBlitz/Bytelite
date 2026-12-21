@@ -21,6 +21,19 @@ namespace {
 		return "";
 	}
 
+	std::string CppName(const Type* type, TypeTable& types)
+	{
+		if (type == types.Int())
+			return "long long";
+		if (type == types.Float())
+			return "double";
+		if (type == types.Bool())
+			return "bool";
+		if (type == types.String())
+			return "std::string";
+		return "";
+	}
+
 	std::string Trim(const std::string& text)
 	{
 		const std::size_t first = text.find_first_not_of(" \t");
@@ -96,8 +109,17 @@ bool GenerateShim(
 			const std::string name = "a" + std::to_string(i);
 			params.emplace_back(type, name);
 			arguments << (i ? ", " : "")
-			          << (native.params[i] == types.String() ? "ToStd(" + name + ")" : name);
+				<< (native.params[i] == types.String() ? "ToStd(" + name + ")" : name);
 		}
+
+		std::string templateText;
+		for (std::size_t i = 0; i < native.cppTemplateArgs.size(); i++) {
+			const std::string spelled = CppName(native.cppTemplateArgs[i], types);
+			supported = supported && !spelled.empty();
+			templateText += (i ? ", " : "") + spelled;
+		}
+		if (!templateText.empty())
+			templateText = "<" + templateText + ">";
 
 		if (!supported) {
 			error = "'" + native.library + "." + native.name + "' uses a type that cannot cross the native boundary yet";
@@ -107,14 +129,14 @@ bool GenerateShim(
 		CollectHeaders(native.cppHeader, headers);
 
 		const std::string mangledName = function.getName().str();
-		const std::string call = native.cppCall + "(" + arguments.str() + ")";
+		const std::string call = native.cppCall + templateText + "(" + arguments.str() + ")";
 
 		EmitSignature(decls, result, mangledName, params);
 		decls << ";\n";
 
 		EmitSignature(bodies, result, mangledName, params);
 		bodies << "\n{\n"
-		       << "\ttry {\n\t\t";
+			<< "\ttry {\n\t\t";
 		if (native.returnType == types.Void())
 			bodies << call << ";\n";
 		else if (native.returnType == types.String())
@@ -122,11 +144,11 @@ bool GenerateShim(
 		else
 			bodies << "return " << call << ";\n";
 		bodies << "\t}\n\tcatch (const NativeError& error) {\n"
-		       << "\t\tbl_native_panic(error.message.c_str());\n\t}\n"
-		       << "\tcatch (const std::exception& error) {\n"
-		       << "\t\tbl_native_panic(error.what());\n\t}\n"
-		       << "\tcatch (...) {\n"
-		       << "\t\tbl_native_panic(\"unknown C++ exception in a native function\");\n\t}\n}\n\n";
+			<< "\t\tbl_native_panic(error.message.c_str());\n\t}\n"
+			<< "\tcatch (const std::exception& error) {\n"
+			<< "\t\tbl_native_panic(error.what());\n\t}\n"
+			<< "\tcatch (...) {\n"
+			<< "\t\tbl_native_panic(\"unknown C++ exception in a native function\");\n\t}\n}\n\n";
 	}
 
 	std::ostringstream text;

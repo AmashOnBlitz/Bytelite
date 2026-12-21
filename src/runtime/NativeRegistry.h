@@ -1,4 +1,3 @@
-
 #ifndef NATIVEREGISTRY_H
 #define NATIVEREGISTRY_H
 
@@ -29,6 +28,7 @@ struct NativeFunction {
     std::string cppHeader;
 
     bool isMethod = false;
+	std::vector<const Type*> cppTemplateArgs;
 };
 
 struct NativeConstant {

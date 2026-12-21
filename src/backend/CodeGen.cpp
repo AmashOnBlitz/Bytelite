@@ -45,7 +45,7 @@ bool CodeGen::Generate(std::vector<StatementPointer>& program)
 
 		for (auto& statement : program) {
 			auto* function = dynamic_cast<FunctionStatement*>(statement.get());
-			if (function && !function->isNative && function->body)
+			if (function && !function->isNative && function->body && function->typeParams.empty())
 				EmitFunction(*function);
 
 			auto* typeDecl = dynamic_cast<TypeDeclStatement*>(statement.get());
@@ -336,7 +336,7 @@ llvm::Constant* CodeGen::StringConstant(const std::string& text)
 	llvm::Constant* body = llvm::ConstantStruct::get(type, {
 		mBuilder.getInt64(text.size()),
 		llvm::ConstantDataArray::getString(mContext, llvm::StringRef(text.data(), text.size()), true)
-	});
+													 });
 
 	auto* global = new llvm::GlobalVariable(
 		*mModule,
@@ -472,7 +472,7 @@ void CodeGen::DeclareProgram(std::vector<StatementPointer>& program)
 		}
 
 		auto* function = dynamic_cast<FunctionStatement*>(statement.get());
-		if (function && !function->isNative && function->body)
+		if (function && !function->isNative && function->body && function->typeParams.empty())
 			FunctionFor(*function->symbol, function->line, function->column);
 	}
 }
@@ -570,8 +570,8 @@ void CodeGen::EmitFunction(FunctionStatement& function)
 	else {
 		if (Reachable(mBuilder.GetInsertBlock()))
 			mDiags.AddWarning(Stage::Codegen, mFile, function.line, function.column,
-				"function '" + function.name + "' can reach its end without returning; "
-				"it returns the default " + function.symbol->returnType->name + " value there");
+							  "function '" + function.name + "' can reach its end without returning; "
+							  "it returns the default " + function.symbol->returnType->name + " value there");
 		mBuilder.CreateRet(ZeroValue(function.symbol->returnType, function.line, function.column));
 	}
 }
@@ -603,7 +603,7 @@ void CodeGen::EmitEntry(std::vector<StatementPointer>& program)
 	if (target->getReturnType()->isVoidTy())
 		mBuilder.CreateRet(mBuilder.getInt32(0));
 	else
-		mBuilder.CreateRet(mBuilder.CreateTrunc(result, mBuilder.getInt32Ty()) );
+		mBuilder.CreateRet(mBuilder.CreateTrunc(result, mBuilder.getInt32Ty()));
 }
 
 void CodeGen::EmitStatement(const Statement& stmt)
@@ -686,6 +686,13 @@ void CodeGen::EmitAssign(const AssignStatement& assign)
 
 void CodeGen::EmitIf(const IfStatement& stmt)
 {
+	if (stmt.staticResult != -1) {
+		const Statement* taken = stmt.staticResult == 1 ? stmt.thenBranch.get() : stmt.elseBranch.get();
+		if (taken)
+			EmitStatement(*taken);
+		return;
+	}
+
 	llvm::Value* condition = Expr(*stmt.condition);
 	llvm::BasicBlock* thenBlock = Block("if.then");
 	llvm::BasicBlock* mergeBlock = Block("if.end");
@@ -947,10 +954,10 @@ llvm::Value* CodeGen::EmitConstruct(const CallExpr& call)
 	if (call.constructs->kind == TypeKind::Struct) {
 		llvm::StructType* type = StructFor(call.constructs, call.line, call.column);
 		llvm::Value* result = llvm::PoisonValue::get(type);
-		
+
 		const Type* structType = call.constructs;
 		auto mapIt = mStructFieldIndexMap.find(structType);
-		
+
 		for (std::size_t i = 0; i < call.args.size(); i++) {
 			unsigned llvmFieldIndex = static_cast<unsigned>(i);
 			if (mapIt != mStructFieldIndexMap.end() && i < mapIt->second.size()) {
@@ -1132,35 +1139,35 @@ llvm::Value* CodeGen::EmitBinary(const BinaryExpr& binary)
 
 	const Type* leftType = binary.left->type;
 	const Type* rightType = binary.right->type;
-	
+
 	const bool leftIsNull = (leftType == mTypes.Null());
 	const bool rightIsNull = (rightType == mTypes.Null());
 	const bool eitherNull = leftIsNull || rightIsNull;
-	
+
 	if (eitherNull && (binary.op == "==" || binary.op == "!=")) {
 		llvm::Value* leftVal = Expr(*binary.left);
 		llvm::Value* rightVal = Expr(*binary.right);
-		
+
 		if (leftIsNull && rightIsNull) {
 			return binary.op == "==" ? mBuilder.getInt1(true) : mBuilder.getInt1(false);
 		}
-		
+
 		const Type* nonNullType = leftIsNull ? rightType : leftType;
 		llvm::Value* nonNullVal = leftIsNull ? rightVal : leftVal;
-		
+
 		llvm::Value* cmpResult;
 		if (nonNullType->kind == TypeKind::Nullable) {
 			cmpResult = mBuilder.CreateExtractValue(nonNullVal, 0);
 		}
-		else if (nonNullType == mTypes.String() || 
-			nonNullType->kind == TypeKind::Array ||
-			nonNullType->kind == TypeKind::Class) {
+		else if (nonNullType == mTypes.String() ||
+				 nonNullType->kind == TypeKind::Array ||
+				 nonNullType->kind == TypeKind::Class) {
 			cmpResult = mBuilder.CreateICmpEQ(nonNullVal, llvm::ConstantPointerNull::get(mBuilder.getPtrTy()));
 		}
 		else {
 			cmpResult = mBuilder.getInt1(false);
 		}
-		
+
 		return binary.op == "==" ? cmpResult : mBuilder.CreateNot(cmpResult);
 	}
 
@@ -1194,8 +1201,8 @@ llvm::Value* CodeGen::EmitBinary(const BinaryExpr& binary)
 	llvm::Value* right = Expr(*binary.right);
 
 	const bool isCmp = binary.op == "<" || binary.op == "<=" ||
-					   binary.op == ">" || binary.op == ">=" ||
-					   binary.op == "==" || binary.op == "!=";
+		binary.op == ">" || binary.op == ">=" ||
+		binary.op == "==" || binary.op == "!=";
 	if (operandType == mTypes.String())
 		return EmitStringOp(binary.op, left, right);
 	if (isCmp)
@@ -1375,9 +1382,9 @@ llvm::Value* CodeGen::EmitNullCoalesce(const NullCoalesceExpr& nc)
 	if (leftType->kind == TypeKind::Nullable) {
 		isNull = mBuilder.CreateExtractValue(leftVal, 0);
 	}
-	else if (leftType == mTypes.String() || 
-		leftType->kind == TypeKind::Array ||
-		leftType->kind == TypeKind::Class) {
+	else if (leftType == mTypes.String() ||
+			 leftType->kind == TypeKind::Array ||
+			 leftType->kind == TypeKind::Class) {
 		isNull = mBuilder.CreateICmpEQ(leftVal, llvm::ConstantPointerNull::get(mBuilder.getPtrTy()));
 	}
 	else if (leftType == mTypes.Null()) {
@@ -1438,9 +1445,9 @@ llvm::Value* CodeGen::EmitNullAwareMember(const NullAwareMemberExpr& nam)
 	if (objectType->kind == TypeKind::Nullable) {
 		isNull = mBuilder.CreateExtractValue(objectVal, 0);
 	}
-	else if (objectType == mTypes.String() || 
-		objectType->kind == TypeKind::Array ||
-		objectType->kind == TypeKind::Class) {
+	else if (objectType == mTypes.String() ||
+			 objectType->kind == TypeKind::Array ||
+			 objectType->kind == TypeKind::Class) {
 		isNull = mBuilder.CreateICmpEQ(objectVal, llvm::ConstantPointerNull::get(mBuilder.getPtrTy()));
 	}
 	else {
@@ -1671,7 +1678,7 @@ llvm::Value* CodeGen::DivMod(
 void CodeGen::GuardPanic(llvm::Value* condition, const std::string& message, int line)
 {
 	llvm::BasicBlock* failure = Block("panic");
-	llvm::BasicBlock *success = Block("cont");
+	llvm::BasicBlock* success = Block("cont");
 	mBuilder.CreateCondBr(condition, failure, success);
 
 	mBuilder.SetInsertPoint(failure);

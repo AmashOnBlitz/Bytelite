@@ -1,5 +1,7 @@
 #ifndef AST_H
 #define AST_H
+#include <cctype>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -7,9 +9,39 @@
 #include <vector>
 
 class Type;
+class Expression;
+class Statement;
 struct FunctionSymbol;
 struct NativeConstant;
+using ExpressionPointer = std::unique_ptr<Expression>;
+using StatementPointer = std::unique_ptr<Statement>;
+using TypeBindings = std::map<std::string, std::string>;
 #define OVERRIDE__TO_STRING__FUNCTION std::string ToString() const override
+#define OVERRIDE__CLONE__EXPR ExpressionPointer Clone(const TypeBindings& bindings) const override
+#define OVERRIDE__CLONE__STMT StatementPointer Clone(const TypeBindings& bindings) const override
+
+inline std::string SubstituteType(const std::string& type, const TypeBindings& bindings)
+{
+	if (bindings.empty()) return type;
+	std::string out;
+	std::size_t i = 0;
+	while (i < type.size()) {
+		const unsigned char ch = static_cast<unsigned char>(type[i]);
+		if (std::isalpha(ch) || ch == '_') {
+			const std::size_t start = i;
+			while (i < type.size() && (std::isalnum(static_cast<unsigned char>(type[i])) || type[i] == '_'))
+				i++;
+			const std::string word = type.substr(start, i - start);
+			auto found = bindings.find(word);
+			out += (found != bindings.end()) ? found->second : word;
+		}
+		else {
+			out += type[i];
+			i++;
+		}
+	}
+	return out;
+}
 
 inline std::string Unescape(std::string_view raw)
 {
@@ -42,9 +74,25 @@ public:
 	}
 	virtual ~Expression() = default;
 	virtual std::string ToString() const = 0;
+	virtual ExpressionPointer Clone(const TypeBindings& bindings) const = 0;
 };
 
-using ExpressionPointer = std::unique_ptr<Expression>;
+inline ExpressionPointer CloneExpr(const ExpressionPointer& expr, const TypeBindings& bindings)
+{
+	if (!expr) return nullptr;
+	return expr->Clone(bindings);
+}
+
+inline std::vector<ExpressionPointer> CloneExprs(
+	const std::vector<ExpressionPointer>& list,
+	const TypeBindings& bindings)
+{
+	std::vector<ExpressionPointer> copy;
+	copy.reserve(list.size());
+	for (const auto& item : list)
+		copy.push_back(CloneExpr(item, bindings));
+	return copy;
+}
 
 class IntExpr : public Expression {
 public:
@@ -52,6 +100,9 @@ public:
 	IntExpr(long long v, int l, int c) : Expression(l, c), value(v) {}
 	OVERRIDE__TO_STRING__FUNCTION{
 		return std::to_string(value);
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<IntExpr>(value, line, column);
 	}
 };
 
@@ -64,6 +115,9 @@ public:
 	out << value;
 	return out.str();
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<FloatExpr>(value, line, column);
+	}
 };
 
 class BoolExpr : public Expression {
@@ -75,6 +129,9 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 		return value ? "true" : "false";
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<BoolExpr>(value, line, column);
+	}
 };
 
 class NullExpr : public Expression {
@@ -85,6 +142,9 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "null";
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<NullExpr>(line, column);
+	}
 };
 
 class StringExpr : public Expression {
@@ -94,7 +154,24 @@ public:
 
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
-		return "\"" + text + "\""; 
+		return "\"" + text + "\"";
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<StringExpr>(text, line, column);
+	}
+};
+
+class TypeExpr : public Expression {
+public:
+	std::string typeName;
+	TypeExpr(std::string t, int l, int c) : Expression(l, c), typeName(std::move(t)) {
+
+	}
+	OVERRIDE__TO_STRING__FUNCTION{
+		return "(type " + typeName + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<TypeExpr>(SubstituteType(typeName, bindings), line, column);
 	}
 };
 
@@ -108,7 +185,13 @@ public:
 
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
-		return name; 
+		return name;
+	}
+		OVERRIDE__CLONE__EXPR{
+			auto found = bindings.find(name);
+			if (found != bindings.end())
+				return std::make_unique<TypeExpr>(found->second, line, column);
+			return std::make_unique<IdentExpr>(name, line, column);
 	}
 };
 
@@ -123,6 +206,9 @@ public:
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(" + op + " " + operand->ToString() + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<UnaryExpr>(op, CloneExpr(operand, bindings), line, column);
 	}
 };
 
@@ -139,6 +225,15 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(" + op + " " + left->ToString() + " " + right->ToString() + ")";
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<BinaryExpr>(
+				op,
+				CloneExpr(left, bindings),
+				CloneExpr(right, bindings),
+				line,
+				column
+			);
+	}
 };
 
 class TernaryExpr : public Expression {
@@ -152,6 +247,14 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(? " + condition->ToString() + " " + then_expr->ToString() + " " + else_expr->ToString() + ")";
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<TernaryExpr>(
+				CloneExpr(condition, bindings),
+				CloneExpr(then_expr, bindings),
+				CloneExpr(else_expr, bindings),
+				line,
+				column);
+	}
 };
 
 class NullCoalesceExpr : public Expression {
@@ -163,6 +266,10 @@ public:
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(?? " + left->ToString() + " " + right->ToString() + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<NullCoalesceExpr>(
+				CloneExpr(left, bindings), CloneExpr(right, bindings), line, column);
 	}
 };
 
@@ -178,6 +285,9 @@ public:
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(?." + object->ToString() + " " + name + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<NullAwareMemberExpr>(CloneExpr(object, bindings), name, line, column);
 	}
 };
 
@@ -208,6 +318,13 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(index " + object->ToString() + " " + index->ToString() + ")";
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<IndexExpr>(
+				CloneExpr(object, bindings),
+				CloneExpr(index, bindings),
+				line, column
+			);
+	}
 };
 
 
@@ -218,8 +335,25 @@ public:
 	Statement(int l, int c) : line(l), column(c) {}
 	virtual ~Statement() = default;
 	virtual std::string ToString() const = 0;
+	virtual StatementPointer Clone(const TypeBindings& bindings) const = 0;
 };
-using StatementPointer = std::unique_ptr<Statement>;
+
+inline StatementPointer CloneStmt(const StatementPointer& stmt, const TypeBindings& bindings)
+{
+	if (!stmt) return nullptr;
+	return stmt->Clone(bindings);
+}
+
+inline std::vector<StatementPointer> CloneStmts(
+	const std::vector<StatementPointer>& list,
+	const TypeBindings& bindings)
+{
+	std::vector<StatementPointer> copy;
+	copy.reserve(list.size());
+	for (const auto& item : list)
+		copy.push_back(CloneStmt(item, bindings));
+	return copy;
+}
 
 
 class VarDeclStatement : public Statement {
@@ -231,11 +365,11 @@ public:
 	const Type* resolvedType = nullptr;
 	int symbolId = -1;
 	VarDeclStatement(bool m, std::string n, std::string t, ExpressionPointer i, int l, int c)
-		: Statement(l, c), 
+		: Statement(l, c),
 		isMutable(m),
 		name(std::move(n)),
 		typeName(std::move(t)),
-		init(std::move(i)) 
+		init(std::move(i))
 	{
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
@@ -244,6 +378,16 @@ public:
 		if (init) s += " " + init->ToString();
 		return s + ")";
 	}
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<VarDeclStatement>(
+				isMutable,
+				name,
+				SubstituteType(typeName, bindings),
+				CloneExpr(init, bindings),
+				line,
+				column
+			);
+	}
 };
 
 class ExprStatement : public Statement {
@@ -251,7 +395,10 @@ public:
 	ExpressionPointer expr;
 	ExprStatement(ExpressionPointer e, int l, int c) : Statement(l, c), expr(std::move(e)) {}
 	OVERRIDE__TO_STRING__FUNCTION{
-		return "(expr " + expr->ToString() + ")"; 
+		return "(expr " + expr->ToString() + ")";
+	}
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<ExprStatement>(CloneExpr(expr, bindings), line, column);
 	}
 };
 
@@ -264,10 +411,19 @@ public:
 	AssignStatement(std::string o, ExpressionPointer t, ExpressionPointer v, int l, int c)
 		: Statement(l, c), op(std::move(o)), target(std::move(t)), value(std::move(v)) {
 	}
-	OVERRIDE__TO_STRING__FUNCTION {
+	OVERRIDE__TO_STRING__FUNCTION{
 		std::string s = "(" + op + " " + target->ToString();
 		if (value) s += " " + value->ToString();
 		return s + ")";
+	}
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<AssignStatement>(
+				op,
+				CloneExpr(target, bindings),
+				CloneExpr(value, bindings),
+				line,
+				column
+			);
 	}
 };
 
@@ -287,6 +443,9 @@ public:
 		ss << ")";
 		return ss.str();
 	}
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<BlockStatement>(CloneStmts(statements, bindings), line, column);
+	}
 };
 
 class IfStatement : public Statement {
@@ -294,16 +453,17 @@ public:
 	ExpressionPointer condition;
 	StatementPointer thenBranch;
 	StatementPointer elseBranch;
+	int staticResult = -1;
 	IfStatement(
 		ExpressionPointer cond,
 		StatementPointer then,
 		StatementPointer Else,
 		int l,
 		int c)
-		: Statement(l, c), 
+		: Statement(l, c),
 		condition(std::move(cond)),
 		thenBranch(std::move(then)),
-		elseBranch(std::move(Else)) 
+		elseBranch(std::move(Else))
 	{
 	}
 
@@ -312,6 +472,16 @@ public:
 		+ " " + thenBranch->ToString();
 	if (elseBranch) s += " " + elseBranch->ToString();
 	return s + ")";
+	}
+
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<IfStatement>(
+				CloneExpr(condition, bindings),
+				CloneStmt(thenBranch, bindings),
+				CloneStmt(elseBranch, bindings),
+				line,
+				column
+			);
 	}
 };
 
@@ -328,6 +498,11 @@ public:
 	return "(while " + condition->ToString()
 		+ " " + body->ToString() + ")";
 	}
+
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<WhileStatement>(
+				CloneExpr(condition, bindings), CloneStmt(body, bindings), line, column);
+	}
 };
 
 class BreakStatement : public Statement {
@@ -338,6 +513,10 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(break)";
 	}
+
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<BreakStatement>(line, column);
+	}
 };
 
 class ContinueStatement : public Statement {
@@ -347,6 +526,10 @@ public:
 
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(continue)";
+	}
+
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<ContinueStatement>(line, column);
 	}
 };
 
@@ -359,6 +542,7 @@ struct Parameter {
 class FunctionStatement : public Statement {
 public:
 	std::string name;
+	std::vector<std::string> typeParams;
 	std::vector<Parameter> params;
 	std::string returnType;
 	StatementPointer body;
@@ -379,9 +563,16 @@ public:
 
 	}
 
-	OVERRIDE__TO_STRING__FUNCTION{ 
+	OVERRIDE__TO_STRING__FUNCTION{
 		std::string s = std::string("(") + (isPrivate ? "private " : "") +
-				(isNative ? "native-fn " : "fn ") + name + " (";
+				(isNative ? "native-fn " : "fn ") + name;
+		if (!typeParams.empty()) {
+			s += "<";
+			for (std::size_t i = 0; i < typeParams.size(); i++)
+				s += (i ? "," : "") + typeParams[i];
+			s += ">";
+		}
+		s += " (";
 		for (std::size_t i = 0; i < params.size(); i++) {
 			if (i > 0) s += " ";
 			s += params[i].name + ":" + params[i].typeName;
@@ -390,19 +581,40 @@ public:
 		if (body) s += " " + body->ToString();
 		return s + ")";
 	}
+
+		OVERRIDE__CLONE__STMT{
+			std::vector<Parameter> copied;
+			for (const Parameter& p : params)
+				copied.push_back({ p.name, SubstituteType(p.typeName, bindings) });
+
+			auto copy = std::make_unique<FunctionStatement>(
+				name,
+				std::move(copied),
+				SubstituteType(returnType, bindings),
+				CloneStmt(body, bindings),
+				isNative,
+				line,
+				column
+			);
+			copy->isPrivate = isPrivate;
+			return copy;
+	}
 };
 
 class ReturnStatement : public Statement {
 public:
 	ExpressionPointer value;
 	ReturnStatement(ExpressionPointer v, int l, int c)
-		: Statement(l, c), value(std::move(v)) 
+		: Statement(l, c), value(std::move(v))
 	{
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		std::string s = "(return";
 		if (value) s += " " + value->ToString();
 		return s + ")";
+	}
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<ReturnStatement>(CloneExpr(value, bindings), line, column);
 	}
 };
 
@@ -434,6 +646,17 @@ public:
 		+ " " + body->ToString();
 	return s + ")";
 	}
+
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<ForRange>(
+				name,
+				CloneExpr(start, bindings),
+				CloneExpr(end, bindings),
+				CloneStmt(body, bindings),
+				line,
+				column
+			);
+	}
 };
 
 class ForStatement : public Statement {
@@ -463,6 +686,16 @@ public:
 			+ " " + step->ToString()
 			+ " " + body->ToString() + ")";
 	}
+
+		OVERRIDE__CLONE__STMT{
+			return std::make_unique<ForStatement>(
+				CloneStmt(init, bindings),
+				CloneExpr(condition, bindings),
+				CloneStmt(step, bindings),
+				CloneStmt(body, bindings),
+				line, column
+			);
+	}
 };
 
 class ArrayExpr : public Expression {
@@ -475,6 +708,9 @@ public:
 		std::string s = "(array";
 		for (const auto& e : elements) s += " " + e->ToString();
 		return s + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<ArrayExpr>(CloneExprs(elements, bindings), line, column);
 	}
 };
 
@@ -496,6 +732,17 @@ public:
 		std::string s = "(Struct " + typeName;
 		for (const auto& f : fields) s += " " + f.name + ":" + f.value->ToString();
 		return s + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			std::vector<NamedFieldInit> copied;
+			for (const NamedFieldInit& f : fields)
+				copied.push_back({ f.name, CloneExpr(f.value, bindings), f.line, f.column });
+			return std::make_unique<StructLiteralExpr>(
+				SubstituteType(typeName, bindings),
+				std::move(copied),
+				line,
+				column
+			);
 	}
 };
 
@@ -520,9 +767,36 @@ public:
 				s += (i ? "," : "") + typeArgs[i];
 			s += ">";
 		}
-		for (const auto& a : args) 
+		for (const auto& a : args)
 			s += " " + a->ToString();
 		return s + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			ExpressionPointer newCallee;
+			if (auto* ident = dynamic_cast<IdentExpr*>(callee.get())) {
+				auto found = bindings.find(ident->name);
+				newCallee = std::make_unique<IdentExpr>(
+					found != bindings.end() ? found->second : ident->name,
+					ident->line,
+					ident->column
+				);
+			}
+			else
+				newCallee = CloneExpr(callee, bindings);
+
+			std::vector<std::string> newTypeArgs;
+			for (const std::string& arg : typeArgs)
+				newTypeArgs.push_back(SubstituteType(arg, bindings));
+
+			auto copy = std::make_unique<CallExpr>(
+				std::move(newCallee),
+				CloneExprs(args, bindings),
+				std::move(newTypeArgs),
+				line,
+				column
+			);
+			copy->isPrivate = isPrivate;
+			return copy;
 	}
 };
 
@@ -547,6 +821,9 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(member " + object->ToString() + " " + name + ")";
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<MemberExpr>(CloneExpr(object, bindings), name, line, column);
+	}
 };
 
 class CastExpr : public Expression {
@@ -565,6 +842,13 @@ public:
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
 		return "(as " + expr->ToString() + " " + typeName + ")";
+	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<CastExpr>(
+				CloneExpr(expr, bindings),
+				SubstituteType(typeName, bindings),
+				line,
+				column);
 	}
 };
 
@@ -588,6 +872,9 @@ public:
 		}
 		return s + ")";
 	}
+		OVERRIDE__CLONE__EXPR{
+			return std::make_unique<InterpolatedExpr>(parts, CloneExprs(exprs, bindings), line, column);
+	}
 };
 
 class ImportStatement : public Statement {
@@ -601,6 +888,13 @@ public:
 		if (isCpp)
 			return isSystemHeader ? "(import-cpp <" + path + ">)" : "(import-cpp \"" + path + "\")";
 		return "(import \"" + path + "\")";
+	}
+		OVERRIDE__CLONE__STMT{
+			auto copy = std::make_unique<ImportStatement>(path, line, column);
+			copy->isUserModule = isUserModule;
+			copy->isCpp = isCpp;
+			copy->isSystemHeader = isSystemHeader;
+			return copy;
 	}
 };
 
@@ -644,6 +938,28 @@ public:
 		}
 		for (const auto& m : methods) s += " " + m->ToString();
 		return s + ")";
+	}
+		OVERRIDE__CLONE__STMT{
+			std::vector<Field> copiedFields;
+			for (const Field& f : fields) {
+				copiedFields.push_back(Field{
+					f.isMutable,
+					f.isPrivate,
+					f.name,
+					SubstituteType(f.typeName, bindings),
+					CloneExpr(f.init, bindings),
+					f.line,
+					f.column
+				});
+			}
+			return std::make_unique<TypeDeclStatement>(
+				isClass,
+				name,
+				std::move(copiedFields),
+				CloneStmts(methods, bindings),
+				line,
+				column
+			);
 	}
 };
 

@@ -9,7 +9,7 @@
 
 struct ParseError
 {
-	int line; 
+	int line;
 	int column;
 	std::string msg;
 };
@@ -64,6 +64,7 @@ private:
 	StatementPointer ParseImport();
 	std::string ParseOperatorName();
 	std::string ParseType(bool allowVoid);
+	std::vector<std::string> ParseTypeParams();
 	Field ParseField(bool isPrivate);
 
 private:

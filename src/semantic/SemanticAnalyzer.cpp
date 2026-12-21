@@ -42,6 +42,48 @@ namespace {
 		if (best.empty()) return "";
 		return "; did you mean '" + best + "'?";
 	}
+
+	bool MentionsAny(const std::string& pattern, const std::vector<std::string>& names)
+	{
+		std::size_t i = 0;
+		while (i < pattern.size()) {
+			if (std::isalpha(static_cast<unsigned char>(pattern[i])) || pattern[i] == '_') {
+				const std::size_t start = i;
+				while (i < pattern.size() && (std::isalnum(static_cast<unsigned char>(pattern[i])) || pattern[i] == '_'))
+					i++;
+				if (std::find(names.begin(), names.end(), pattern.substr(start, i - start)) != names.end())
+					return true;
+			}
+			else {
+				i++;
+			}
+		}
+		return false;
+	}
+
+	std::string Plural(std::size_t count, const std::string& word)
+	{
+		return std::to_string(count) + " " + word + (count == 1 ? "" : "s");
+	}
+
+	std::string DescribeBindings(const std::vector<std::string>& typeParams, const TypeBindings& bindings)
+	{
+		std::string text;
+		for (std::size_t i = 0; i < typeParams.size(); i++) {
+			auto found = bindings.find(typeParams[i]);
+			if (found == bindings.end()) continue;
+			if (!text.empty()) text += ", ";
+			text += typeParams[i] + " = " + found->second;
+		}
+		return text;
+	}
+
+	bool IsCategoryName(const std::string& name)
+	{
+		return name == "Array" || name == "Nullable" || name == "Numeric";
+	}
+
+	const int MAX_GENERIC_INSTANCES = 256;
 }
 
 SemanticAnalyzer::SemanticAnalyzer(
@@ -68,12 +110,12 @@ SemanticAnalyzer::SemanticAnalyzer(
 
 void SemanticAnalyzer::Error(int line, int column, const std::string& message)
 {
-	mDiags.Add(Stage::Semantic, mFile, line, column, message);
+	mDiags.Add(Stage::Semantic, mFile, line, column, message + mInstanceNote);
 }
 
 void SemanticAnalyzer::Warning(int line, int column, const std::string& message)
 {
-	mDiags.AddWarning(Stage::Semantic, mFile, line, column, message);
+	mDiags.AddWarning(Stage::Semantic, mFile, line, column, message + mInstanceNote);
 }
 
 std::string SemanticAnalyzer::TypeList(const std::vector<const Type*>& types) const
@@ -302,6 +344,11 @@ void SemanticAnalyzer::CheckClassInit()
 
 void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 {
+	if (!function.typeParams.empty()) {
+		DeclareGeneric(function);
+		return;
+	}
+
 	if (function.isNative && mCppHeaders.empty()) {
 		Error(function.line, function.column,
 			  "'native fn " + function.name + "' needs a C++ header to bind to; add import cpp \"header.h\"; at the top of the file");
@@ -422,6 +469,388 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 	function.symbol = added;
 }
 
+void SemanticAnalyzer::DeclareGeneric(FunctionStatement& function)
+{
+	if (function.name == "main") {
+		Error(function.line, function.column, "main cannot have type parameters");
+		return;
+	}
+
+	if (function.isNative && mCppHeaders.empty()) {
+		Error(function.line, function.column,
+			  "'native fn " + function.name + "' needs a C++ header to bind to; add import cpp \"header.h\"; at the top of the file");
+		return;
+	}
+
+	const Type* sameName = mTypes.Find(function.name);
+	if (sameName && sameName->IsUserType()) {
+		Error(function.line, function.column,
+			  "'" + function.name + "' is already the name of a type");
+		return;
+	}
+
+	TypeBindings probe;
+	bool ok = true;
+	for (const std::string& param : function.typeParams) {
+		if (mTypes.Find(param)) {
+			Error(function.line, function.column,
+				  "type parameter '" + param + "' of '" + function.name
+				  + "' is already the name of a type; pick another name, like T or U");
+			ok = false;
+		}
+		probe[param] = "Int";
+	}
+
+	std::set<std::string> paramNames;
+	for (const Parameter& param : function.params) {
+		if (!paramNames.insert(param.name).second) {
+			Error(function.line, function.column,
+				  "parameter '" + param.name + "' is declared twice in '" + function.name + "'");
+			ok = false;
+		}
+		if (probe.contains(param.name)) {
+			Error(function.line, function.column,
+				  "parameter '" + param.name + "' of '" + function.name + "' has the same name as a type parameter");
+			ok = false;
+		}
+		if (function.isNative && !IsNativeSpelling(param.typeName, function.typeParams)) {
+			Error(function.line, function.column,
+				  "native fn '" + function.name + "': parameter '" + param.name + "' is " + param.typeName
+				  + ", but a native template only takes its type parameters (like T), Int, Float, Bool and String");
+			ok = false;
+			continue;
+		}
+		const Type* type = ResolveType(
+			SubstituteType(param.typeName, probe),
+			function.line,
+			function.column,
+			false
+		);
+		if (IsError(type)) ok = false;
+	}
+
+	const Type* returnType = ResolveType(
+		SubstituteType(function.returnType, probe), function.line, function.column, true);
+	if (IsError(returnType)) ok = false;
+
+	if (function.isNative && function.returnType != "Void"
+		&& !IsNativeSpelling(function.returnType, function.typeParams)) {
+		Error(function.line, function.column,
+			  "native fn '" + function.name + "' returns " + function.returnType
+			  + ", but a native template can only return Void, its type parameters, Int, Float, Bool or String");
+		ok = false;
+	}
+	if (!ok) return;
+
+	if (!function.isNative) WarnUnusedTypeParams(function);
+	this->mGenerics[function.name].push_back(&function);
+}
+
+bool SemanticAnalyzer::IsNativeSpelling(
+	const std::string& name,
+	const std::vector<std::string>& typeParams) const
+{
+	if (std::find(typeParams.begin(), typeParams.end(), name) != typeParams.end())
+		return true;
+	return name == "Int" || name == "Float" || name == "Bool" || name == "String";
+}
+
+void SemanticAnalyzer::WarnUnusedTypeParams(const FunctionStatement& function)
+{
+	for (const std::string& param : function.typeParams) {
+		const std::vector<std::string> one = { param };
+		bool inParams = false;
+		for (const Parameter& p : function.params) {
+			if (MentionsAny(p.typeName, one)) inParams = true;
+		}
+		const bool inReturn = MentionsAny(function.returnType, one);
+
+		if (!inParams && !inReturn)
+			Warning(function.line, function.column,
+					"type parameter '" + param + "' of '" + function.name + "' is never used");
+		else if (!inParams)
+			Warning(function.line, function.column,
+					"type parameter '" + param + "' of '" + function.name
+					+ "' only appears in the return type, so every call has to choose it: "
+					+ function.name + "<Type>(...)");
+	}
+}
+
+bool SemanticAnalyzer::Unify(
+	const std::string& pattern,
+	const Type* actual,
+	const std::vector<std::string>& typeParams,
+	const std::set<std::string>& fixed,
+	TypeBindings& bindings,
+	std::map<std::string, std::size_t>& origin,
+	std::size_t argIndex,
+	std::string& why,
+	bool nested)
+{
+	if (!MentionsAny(pattern, typeParams)) return true;
+
+	if (pattern.size() > 2 && pattern.compare(pattern.size() - 2, 2, "[]") == 0) {
+		if (actual->kind != TypeKind::Array) {
+			why = "the parameter is " + pattern + ", which needs an array, but this is " + actual->name;
+			return false;
+		}
+		return Unify(pattern.substr(0, pattern.size() - 2), actual->element, typeParams, fixed, bindings, origin, argIndex, why, true);
+	}
+
+	if (pattern.size() > 1 && pattern.back() == '?') {
+		if (actual->kind == TypeKind::Null) return true;
+		const Type* target = (actual->kind == TypeKind::Nullable) ? actual->element : actual;
+		return Unify(pattern.substr(0, pattern.size() - 1), target, typeParams, fixed, bindings, origin, argIndex, why, nested);
+	}
+
+	if (actual->kind == TypeKind::Null || actual->kind == TypeKind::Error) return true;
+
+	auto found = bindings.find(pattern);
+
+	if (fixed.contains(pattern)) {
+		const Type* given = mTypes.Find(found->second);
+		bool accepted = !given || given == actual;
+		if (!accepted && !nested) {
+			const Type* inner = given->kind == TypeKind::Nullable ? given->GetUnderlying() : given;
+			accepted = (given->kind == TypeKind::Nullable && actual == inner)
+				|| (inner == mTypes.Float() && actual == mTypes.Int());
+		}
+		if (!accepted) {
+			why = pattern + " was given as " + found->second + ", but this is " + actual->name;
+			return false;
+		}
+		return true;
+	}
+
+	if (found == bindings.end()) {
+		bindings[pattern] = actual->name;
+		origin[pattern] = argIndex;
+		return true;
+	}
+	if (found->second == actual->name) return true;
+	if (found->second == "Int" && actual == mTypes.Float()) {
+		found->second = "Float";
+		return true;
+	}
+	if (found->second == "Float" && actual == mTypes.Int()) return true;
+
+	why = pattern + " was already " + found->second + " (from argument "
+		+ std::to_string(origin[pattern] + 1) + "), but this is " + actual->name;
+	return false;
+}
+
+bool SemanticAnalyzer::Deduce(
+	CallExpr& call,
+	FunctionStatement& generic,
+	const std::vector<const Type*>& argTypes,
+	GenericCandidate& out,
+	std::string& why)
+{
+	if (generic.params.size() != argTypes.size()) {
+		why = "it takes " + Plural(generic.params.size(), "argument")
+			+ ", but this call passes " + std::to_string(argTypes.size());
+		return false;
+	}
+	if (call.typeArgs.size() > generic.typeParams.size()) {
+		why = "it has " + Plural(generic.typeParams.size(), "type parameter")
+			+ ", but " + std::to_string(call.typeArgs.size()) + " type arguments were written";
+		return false;
+	}
+
+	auto hasVoid = [](const Type* type) {
+		while (type->kind == TypeKind::Array || type->kind == TypeKind::Nullable)
+			type = type->element;
+		return type->kind == TypeKind::Void;
+	};
+
+	TypeBindings bindings;
+	std::set<std::string> fixed;
+	std::map<std::string, std::size_t> origin;
+	for (size_t i = 0; i < call.typeArgs.size(); ++i) {
+		const Type* given = mTypes.Find(call.typeArgs[i]);
+		if (!given) {
+			why = UnknownTypeText(call.typeArgs[i]);
+			return false;
+		}
+		if (hasVoid(given)) {
+			why = "Void cannot be a type argument";
+			return false;
+		}
+		bindings[generic.typeParams[i]] = given->name;
+		fixed.insert(generic.typeParams[i]);
+	}
+
+	for (std::size_t i = 0; i < argTypes.size(); i++) {
+		std::string reason;
+		if (!Unify(generic.params[i].typeName, argTypes[i], generic.typeParams, fixed, bindings, origin, i, reason)) {
+			why = "argument " + std::to_string(i + 1) + " ('" + generic.params[i].name + "'): " + reason;
+			return false;
+		}
+	}
+
+	for (const std::string& param : generic.typeParams) {
+		if (bindings.contains(param)) continue;
+
+		const std::vector<std::string> one = { param };
+		bool inParams = false;
+		for (const Parameter& p : generic.params) {
+			if (MentionsAny(p.typeName, one)) inParams = true;
+		}
+
+		if (inParams)
+			why = "cannot infer '" + param + "' from these arguments; write "
+			+ generic.name + "<...>(...) to choose the types yourself";
+		else
+			why = "'" + param + "' is not used by any parameter, so it cannot be inferred; write "
+			+ generic.name + "<...>(...) to choose the types yourself";
+		return false;
+	}
+
+	if (generic.isNative) {
+		for (const std::string& param : generic.typeParams) {
+			const Type* bound = mTypes.Find(bindings[param]);
+			if (!bound || !IsBorderType(bound)) {
+				why = param + " is " + bindings[param]
+					+ ", but a native template only works with Int, Float, Bool and String";
+				return false;
+			}
+		}
+	}
+
+	std::vector<const Type*> params;
+	for (const Parameter& param : generic.params) {
+		const std::string concrete = SubstituteType(param.typeName, bindings);
+		const Type* type = mTypes.Find(concrete);
+		if (!type || hasVoid(type)) {
+			why = "with " + DescribeBindings(generic.typeParams, bindings) + " the parameter '" + param.name
+				+ "' would be '" + concrete + "', which is not a usable type";
+			return false;
+		}
+		params.push_back(type);
+	}
+
+	const std::string returnName = SubstituteType(generic.returnType, bindings);
+	const Type* returnType = mTypes.Find(returnName);
+	if (!returnType || (returnType->kind != TypeKind::Void && hasVoid(returnType))) {
+		why = "with " + DescribeBindings(generic.typeParams, bindings) + " the return type would be '"
+			+ returnName + "', which is not a usable type";
+		return false;
+	}
+
+	std::string instanceName = generic.name + "<";
+	for (std::size_t i = 0; i < generic.typeParams.size(); i++) {
+		if (i > 0) instanceName += ",";
+		instanceName += bindings[generic.typeParams[i]];
+	}
+	instanceName += ">";
+
+	out.symbol.name = instanceName;
+	out.symbol.params = params;
+	out.symbol.returnType = returnType;
+	out.symbol.isPrivate = generic.isPrivate;
+	out.symbol.isGenericInstance = true;
+	out.symbol.line = generic.line;
+	out.symbol.column = generic.column;
+	out.generic = &generic;
+	out.bindings = bindings;
+	return true;
+}
+
+const FunctionSymbol* SemanticAnalyzer::Realize(GenericCandidate& candidate, int line, int column)
+{
+	const FunctionSymbol* existing = mFunctions.FindExact(
+		"", candidate.symbol.name, candidate.symbol.params);
+	if (existing) return existing;
+
+	if (mInstanceCount >= MAX_GENERIC_INSTANCES) {
+		Error(line, column,
+			  "too many generic instances (over " + std::to_string(MAX_GENERIC_INSTANCES)
+			  + "); '" + candidate.generic->name + "' probably keeps instantiating itself with bigger types");
+		return nullptr;
+	}
+	mInstanceCount++;
+
+	if (candidate.generic->isNative)
+		return RealizeNative(candidate);
+
+	StatementPointer cloned = candidate.generic->Clone(candidate.bindings);
+	auto* function = static_cast<FunctionStatement*>(cloned.get());
+	function->name = candidate.symbol.name;
+
+	FunctionSymbol symbol = candidate.symbol;
+	symbol.decl = function;
+
+	FunctionSymbol* added = mFunctions.Add(symbol);
+	if (!added) return nullptr;
+	function->symbol = added;
+
+	mPending.push_back({
+		std::move(cloned),
+		line,
+		column,
+		DescribeBindings(candidate.generic->typeParams, candidate.bindings)
+					   });
+	return added;
+}
+
+const FunctionSymbol* SemanticAnalyzer::RealizeNative(GenericCandidate& candidate)
+{
+	const FunctionStatement& generic = *candidate.generic;
+
+	NativeFunction native;
+	native.name = generic.name + "__T";
+	for (const std::string& param : generic.typeParams)
+		native.name += "_" + candidate.bindings.at(param);
+	native.params = candidate.symbol.params;
+	native.returnType = candidate.symbol.returnType;
+	native.cppCall = generic.name;
+	native.cppHeader = JoinCppHeaders();
+	for (const std::string& param : generic.typeParams)
+		native.cppTemplateArgs.push_back(mTypes.Find(candidate.bindings.at(param)));
+
+	mNatives.Add(native);
+
+	FunctionSymbol symbol = candidate.symbol;
+	symbol.native = mNatives.FindExact("", native.name, native.params);
+
+	FunctionSymbol* added = mFunctions.Add(symbol);
+	if (!added) return nullptr;
+	added->mangled = MangleName(native.name, native.params);
+	return added;
+}
+
+void SemanticAnalyzer::DrainInstances(std::vector<StatementPointer>& program)
+{
+	while (!mPending.empty()) {
+		std::vector<PendingInstance> batch = std::move(mPending);
+		mPending.clear();
+
+		for (PendingInstance& pending : batch) {
+			auto* function = static_cast<FunctionStatement*>(pending.function.get());
+			mInstanceNote = " (in '" + function->name + "' with " + pending.where
+				+ ", called on line " + std::to_string(pending.line) + ")";
+			CheckFunctionBody(*function);
+			mInstanceNote.clear();
+			program.push_back(std::move(pending.function));
+		}
+	}
+}
+
+std::string SemanticAnalyzer::GenericSignature(const FunctionStatement& generic) const
+{
+	std::string text = generic.name + "<";
+	for (std::size_t i = 0; i < generic.typeParams.size(); i++) {
+		if (i > 0) text += ", ";
+		text += generic.typeParams[i];
+	}
+	text += ">(";
+	for (std::size_t i = 0; i < generic.params.size(); i++) {
+		if (i > 0) text += ", ";
+		text += generic.params[i].typeName;
+	}
+	return text + ")";
+}
+
 bool SemanticAnalyzer::IsBorderType(const Type* type) const
 {
 	return type == mTypes.Int() || type == mTypes.Float()
@@ -533,6 +962,7 @@ void SemanticAnalyzer::CheckBodies(std::vector<StatementPointer>& program)
 	for (auto& statement : program) {
 		auto* function = dynamic_cast<FunctionStatement*>(statement.get());
 		if (function) {
+			if (!function->typeParams.empty()) continue;
 			CheckFunctionBody(*function);
 			continue;
 		}
@@ -553,6 +983,8 @@ void SemanticAnalyzer::CheckBodies(std::vector<StatementPointer>& program)
 
 		CheckStatement(*statement);
 	}
+
+	DrainInstances(program);
 }
 
 void SemanticAnalyzer::CheckFunctionBody(FunctionStatement& function, const Type* owner)
@@ -672,9 +1104,12 @@ void SemanticAnalyzer::CheckBlock(BlockStatement& block)
 {
 	PushScope();
 	auto savedNarrowed = mNarrowed;
-	for (auto& stmt : block.statements) {
-		if (!mReachable) break;
-		CheckStatement(*stmt);
+	for (std::size_t i = 0; i < block.statements.size(); i++) {
+		if (!mReachable) {
+			block.statements.erase(block.statements.begin() + i, block.statements.end());
+			break;
+		}
+		CheckStatement(*block.statements[i]);
 	}
 	mNarrowed = Surviving(savedNarrowed);
 	PopScope();
@@ -894,6 +1329,16 @@ std::set<int> SemanticAnalyzer::Surviving(const std::set<int>& before) const
 
 void SemanticAnalyzer::CheckIf(IfStatement& stmt)
 {
+	if (IsTypeTest(*stmt.condition)) {
+		bool verdict = false;
+		if (!EvalTypeTest(*stmt.condition, verdict)) return;
+
+		stmt.staticResult = verdict ? 1 : 0;
+		Statement* taken = verdict ? stmt.thenBranch.get() : stmt.elseBranch.get();
+		if (taken) CheckStatement(*taken);
+		return;
+	}
+
 	const Type* condType = CheckExpr(stmt.condition);
 	if (!IsError(condType) && condType != mTypes.Bool())
 		Error(stmt.condition->line, stmt.condition->column,
@@ -1114,6 +1559,12 @@ const Type* SemanticAnalyzer::ResolveType(const std::string& name, int line, int
 	const Type* type = mTypes.Find(name);
 	if (type) return type;
 
+	Error(line, column, UnknownTypeText(name));
+	return mTypes.Error();
+}
+
+std::string SemanticAnalyzer::UnknownTypeText(const std::string& name)
+{
 	const std::string baseName = name.substr(0, name.find('['));
 	std::string message = "unknown type '" + baseName + "'";
 
@@ -1122,8 +1573,145 @@ const Type* SemanticAnalyzer::ResolveType(const std::string& name, int line, int
 		capitalized[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(capitalized[0])));
 	if (capitalized != baseName && mTypes.Find(capitalized))
 		message += "; did you mean '" + capitalized + "'?";
+	else if (baseName.size() == 1 && std::isupper(static_cast<unsigned char>(baseName[0])))
+		message += "; a type parameter like '" + baseName + "' only exists inside the generic function that declares it";
 
-	Error(line, column, message);
+	return message;
+}
+
+bool SemanticAnalyzer::CategoryHolds(const std::string& category, const Type* type) const
+{
+	if (category == "Array") return type->kind == TypeKind::Array;
+	if (category == "Nullable") return type->kind == TypeKind::Nullable;
+	if (category == "Numeric") return type->IsNumeric();
+	if (category == "Struct") return type->kind == TypeKind::Struct;
+	if (category == "Class") return type->kind == TypeKind::Class;
+	return false;
+}
+
+bool SemanticAnalyzer::LooksLikeType(const Expression& expr)
+{
+	if (dynamic_cast<const TypeExpr*>(&expr)) return true;
+
+	auto* ident = dynamic_cast<const IdentExpr*>(&expr);
+	if (!ident) return false;
+	if (Current().Lookup(ident->name)) return false;
+	if (this->mTypes.Find(ident->name)) return true;
+	return IsCategoryName(ident->name);
+}
+
+bool SemanticAnalyzer::IsTypeTest(const Expression& expr)
+{
+	if (auto* binary = dynamic_cast<const BinaryExpr*>(&expr)) {
+		if (binary->op == "==" || binary->op == "!=")
+			return LooksLikeType(*binary->left) || LooksLikeType(*binary->right);
+		if (binary->op == "and" || binary->op == "or")
+			return IsTypeTest(*binary->left) || IsTypeTest(*binary->right);
+		return false;
+	}
+	if (auto* unary = dynamic_cast<const UnaryExpr*>(&expr))
+		return unary->op == "not" && IsTypeTest(*unary->operand);
+	return false;
+}
+
+bool SemanticAnalyzer::ReadTypeOperand(const Expression& expr, TypeOperand& out)
+{
+	if (auto* literal = dynamic_cast<const TypeExpr*>(&expr)) {
+		if (literal->typeName == "Struct" || literal->typeName == "Class") {
+			out.category = literal->typeName;
+			return true;
+		}
+		const Type* type = ResolveType(literal->typeName, literal->line, literal->column, true);
+		if (IsError(type)) return false;
+		out.type = type;
+		return true;
+	}
+
+	if (auto* ident = dynamic_cast<const IdentExpr*>(&expr)) {
+		if (const Symbol* variable = Current().Lookup(ident->name)) {
+			Error(ident->line, ident->column,
+				  "'" + ident->name + "' is a " + variable->type->name
+				  + " variable, but a type test compares types; write something like T == Int");
+			return false;
+		}
+		if (const Type* type = mTypes.Find(ident->name)) {
+			out.type = type;
+			return true;
+		}
+		if (IsCategoryName(ident->name)) {
+			out.category = ident->name;
+			return true;
+		}
+		Error(ident->line, ident->column, UnknownTypeText(ident->name));
+		return false;
+	}
+
+	Error(expr.line, expr.column,
+		  "a type can only be compared with another type here, not with the value " + expr.ToString()
+		  + "; write something like T == Int");
+	return false;
+}
+
+bool SemanticAnalyzer::EvalTypeTest(const Expression& expr, bool& result)
+{
+	if (auto* unary = dynamic_cast<const UnaryExpr*>(&expr)) {
+		bool inner = false;
+		if (!EvalTypeTest(*unary->operand, inner)) return false;
+		result = !inner;
+		return true;
+	}
+
+	auto* binary = dynamic_cast<const BinaryExpr*>(&expr);
+	if (!binary) return false;
+
+	if (binary->op == "and" || binary->op == "or") {
+		for (const Expression* side : { binary->left.get(), binary->right.get() }) {
+			if (!IsTypeTest(*side)) {
+				Error(side->line, side->column,
+					  "a type test can't be mixed with a run-time condition under '" + binary->op
+					  + "'; nest two ifs instead");
+				return false;
+			}
+		}
+		bool left = false;
+		bool right = false;
+		const bool leftOk = EvalTypeTest(*binary->left, left);
+		const bool rightOk = EvalTypeTest(*binary->right, right);
+		if (!leftOk || !rightOk) return false;
+		result = (binary->op == "and") ? (left && right) : (left || right);
+		return true;
+	}
+
+	TypeOperand left;
+	TypeOperand right;
+	const bool leftOk = ReadTypeOperand(*binary->left, left);
+	const bool rightOk = ReadTypeOperand(*binary->right, right);
+	if (!leftOk || !rightOk) return false;
+
+	if (!left.category.empty() && !right.category.empty()) {
+		Error(binary->line, binary->column,
+			  "both sides are categories (" + left.category + " and " + right.category
+			  + "); compare a type with a category, like T == " + left.category);
+		return false;
+	}
+
+	bool same = false;
+	if (left.type && right.type)
+		same = left.type == right.type;
+	else if (left.type)
+		same = CategoryHolds(right.category, left.type);
+	else
+		same = CategoryHolds(left.category, right.type);
+
+	result = (binary->op == "==") ? same : !same;
+	return true;
+}
+
+const Type* SemanticAnalyzer::CheckTypeExpr(TypeExpr& expr)
+{
+	Error(expr.line, expr.column,
+		  "'" + expr.typeName + "' is a type, not a value; types can only be compared directly in an 'if' condition, like if (T == "
+		  + expr.typeName + ")");
 	return mTypes.Error();
 }
 
@@ -1230,6 +1818,8 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 		result = CheckNullAwareMember(*nam);
 	else if (auto* sl = dynamic_cast<StructLiteralExpr*>(&e))
 		result = CheckStructLiteral(*sl);
+	else if (auto* typeExpr = dynamic_cast<TypeExpr*>(&e))
+		result = CheckTypeExpr(*typeExpr);
 
 	e.type = result;
 
@@ -1498,8 +2088,19 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 	}
 
 	if (!call.typeArgs.empty()) {
-		Error(call.line, call.column, "generic calls like ask<Int>(...) are not supported yet");
-		return mTypes.Error();
+		auto* named = dynamic_cast<IdentExpr*>(call.callee.get());
+		if (!named) {
+			Error(call.line, call.column, "type arguments can only follow a plain function name");
+			return mTypes.Error();
+		}
+		if (!mGenerics.contains(named->name)) {
+			std::string tail;
+			if (!mFunctions.FindByName(named->name).empty())
+				tail = "; to make it generic, declare it as fn " + named->name + "<T>(...)";
+			Error(call.line, call.column,
+				  "'" + named->name + "' is not a generic function, so it cannot take type arguments" + tail);
+			return mTypes.Error();
+		}
 	}
 
 	if (auto* ident = dynamic_cast<IdentExpr*>(call.callee.get()))
@@ -1616,8 +2217,26 @@ const Type* SemanticAnalyzer::CallByName(
 	}
 
 	std::vector<const FunctionSymbol*> pool = VisibleFunctions(name, library);
+	if (!call.typeArgs.empty()) pool.clear();
 
-	if (pool.empty()) {
+	const bool hasGeneric = library.empty() && mGenerics.contains(name);
+	std::vector<GenericCandidate> candidates;
+	std::vector<std::string> reasons;
+	std::vector<std::string> whys;
+	if (hasGeneric && argsOk) {
+		for (FunctionStatement* generic : mGenerics.at(name)) {
+			GenericCandidate candidate;
+			std::string why;
+			if (Deduce(call, *generic, argTypes, candidate, why))
+				candidates.push_back(std::move(candidate));
+			else {
+				reasons.push_back(GenericSignature(*generic) + ": " + why);
+				whys.push_back(why);
+			}
+		}
+	}
+
+	if (pool.empty() && !hasGeneric) {
 		if (!library.empty()) {
 			std::vector<std::string> options;
 			for (const NativeFunction& f : mNatives.Functions())
@@ -1649,14 +2268,34 @@ const Type* SemanticAnalyzer::CallByName(
 
 	if (!argsOk) return mTypes.Error();
 
-	ResolveResult result = ResolveCall(pool, argTypes);
+	std::vector<const FunctionSymbol*> everything = pool;
+	for (GenericCandidate& candidate : candidates)
+		everything.push_back(&candidate.symbol);
+
+	ResolveResult result = ResolveCall(everything, argTypes);
+
+	if (result.status == ResolveStatus::NoMatch && pool.empty() && whys.size() == 1 && mGenerics.at(name).size() == 1) {
+		Error(call.line, call.column,
+			  "cannot call '" + GenericSignature(*mGenerics.at(name)[0]) + "' with ("
+			  + TypeList(argTypes) + "): " + whys[0]);
+		return mTypes.Error();
+	}
 
 	if (result.status == ResolveStatus::NoMatch) {
 		std::string message = "no overload of '" + name + "' matches (" + TypeList(argTypes) + "); candidates: ";
-		for (std::size_t i = 0; i < pool.size(); i++) {
-			if (i > 0) message += ", ";
-			message += SignatureOf(*pool[i]);
+		std::vector<std::string> shown;
+		for (const FunctionSymbol* option : pool)
+			shown.push_back(SignatureOf(*option));
+		if (hasGeneric) {
+			for (FunctionStatement* generic : mGenerics.at(name))
+				shown.push_back(GenericSignature(*generic));
 		}
+		for (std::size_t i = 0; i < shown.size(); i++) {
+			if (i > 0) message += ", ";
+			message += shown[i];
+		}
+		for (const std::string& reason : reasons)
+			message += "; " + reason;
 		Error(call.line, call.column, message);
 		return mTypes.Error();
 	}
@@ -1672,6 +2311,14 @@ const Type* SemanticAnalyzer::CallByName(
 	}
 
 	const FunctionSymbol* function = result.function;
+	for (GenericCandidate& candidate : candidates) {
+		if (&candidate.symbol == function) {
+			function = Realize(candidate, call.line, call.column);
+			break;
+		}
+	}
+	if (!function) return mTypes.Error();
+
 	for (std::size_t i = 0; i < call.args.size(); i++)
 		Coerce(call.args[i], function->params[i]);
 
@@ -2006,7 +2653,7 @@ const Type* SemanticAnalyzer::CheckMember(MemberExpr& member)
 
 	if (objectType->kind == TypeKind::Nullable) {
 		Error(member.line, member.column,
-			  "cannot access member '" + member.name + "' on nullable type '" + objectType->name 
+			  "cannot access member '" + member.name + "' on nullable type '" + objectType->name
 			  + "'; use '?.' for null-safe access or handle null first");
 		return mTypes.Error();
 	}
@@ -2054,7 +2701,7 @@ const Type* SemanticAnalyzer::CheckCast(CastExpr& cast)
 	if (IsError(target) || IsError(source)) return mTypes.Error();
 
 	if (source == target) return target;
-	
+
 	if (target->kind == TypeKind::Nullable) {
 		const Type* underlying = target->GetUnderlying();
 		if (source == underlying) return target;
@@ -2062,7 +2709,7 @@ const Type* SemanticAnalyzer::CheckCast(CastExpr& cast)
 		if (source->kind == TypeKind::Nullable && source->GetUnderlying() == underlying) return target;
 		if (source->IsNumeric() && underlying->IsNumeric()) return target;
 	}
-	
+
 	if (source->kind == TypeKind::Nullable && target == source->GetUnderlying()) {
 		return target;
 	}
@@ -2099,7 +2746,7 @@ const Type* SemanticAnalyzer::CheckInterpolated(InterpolatedExpr& interp)
 			if (underlying == mTypes.Int() || underlying == mTypes.Float() ||
 				underlying == mTypes.Bool() || underlying == mTypes.String())
 				continue;
-			
+
 			if (underlying->IsUserType()) {
 				std::vector<const FunctionSymbol*> pool = VisibleFunctions("toString", "");
 				ResolveResult result = ResolveCall(pool, { underlying });

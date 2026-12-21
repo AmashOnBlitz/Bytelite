@@ -1,0 +1,16 @@
+import cpp "native_template.h";
+
+native fn twice<T>(a: T) -> T;
+native fn biggest<T>(a: T, b: T) -> T;
+native fn same<T>(a: T, b: T) -> Bool;
+
+fn main() -> Int
+{
+	print(twice(21));
+	print(twice(1.5));
+	print(twice("ab"));
+	print(biggest(3, 9));
+	print(same("a", "a"));
+	print(same(1, 2));
+	return 0;
+}

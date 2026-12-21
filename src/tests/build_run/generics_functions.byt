@@ -1,0 +1,98 @@
+Struct Point
+{
+        var x: Int;
+        var y: Int;
+}
+
+fn toString(p: Point) -> String
+{
+        return "(${p.x}, ${p.y})";
+}
+
+fn ident<T>(a: T) -> T
+{
+        return a;
+}
+
+fn twice<T>(a: T) -> T
+{
+        return a + a;
+}
+
+fn cube<T>(a: T) -> T
+{
+        return a * a * a;
+}
+
+fn plus<T>(a: T, b: T) -> T
+{
+        return a + b;
+}
+
+fn maxOf<T>(a: T, b: T) -> T
+{
+        if (a > b) { return a; }
+        return b;
+}
+
+fn first<T>(a: T[]) -> T
+{
+        return a[0];
+}
+
+fn last<T>(a: T[]) -> T
+{
+        return a[a.length() - 1];
+}
+
+fn count<T>(a: T[]) -> Int
+{
+        return a.length();
+}
+
+fn orElse<T>(a: T?, d: T) -> T
+{
+        return a ?? d;
+}
+
+fn pair<A, B>(a: A, b: B) -> String
+{
+        return "${a}:${b}";
+}
+
+fn kind<T>(a: T) -> String
+{
+        if (T == Int) {
+                return "int";
+        } else if (T == String) {
+                return "string";
+        } else {
+                return "generic";
+        }
+}
+
+fn main() -> Int
+{
+        print(ident(5));
+        print(ident("hello"));
+        print(twice(4) + 1);
+        print(first([2, 3, 4]));
+        print(last([2, 3, 4]));
+        print(count(["a", "b", "c"]));
+        print(maxOf(1, 2));
+        print(pair(1, "x"));
+        print(pair("y", 2));
+        print(kind(7));
+        print(kind(2.5));
+        print(kind(true));
+        print(cube(3));
+        print(twice<Int>(3));
+        var m: Int? = null;
+        print(orElse(m, 5));
+        print(plus(3, 4));
+        var f = twice<Float>(2);
+        print(f as Int);
+        print("${ident(Point(1, 2))}");
+        print("GENERIC FUNCTION TESTS PASSED");
+        return 0;
+}

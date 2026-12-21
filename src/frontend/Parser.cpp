@@ -1,4 +1,5 @@
 #include "Parser.h"
+#include <cctype>
 #include <charconv>
 
 namespace {
@@ -8,12 +9,12 @@ namespace {
 	{ TokenType::QuestionQuestion },
 	{ TokenType::KwOr },
 	{ TokenType::KwAnd },
-	{ TokenType::EqualEqual, 
+	{ TokenType::EqualEqual,
 	TokenType::BangEqual },
 	{ TokenType::Less,
 	TokenType::LessEqual,
 	TokenType::Greater,
-	TokenType::GreaterEqual},
+	TokenType::GreaterEqual },
 	{ TokenType::Plus,
 	TokenType::Minus },
 	{ TokenType::Star,
@@ -72,7 +73,7 @@ const Token& Parser::Advance()
 bool Parser::MatchAny(const std::vector<TokenType>& types)
 {
 	for (TokenType t : types) {
-		if (Check(t)) { 
+		if (Check(t)) {
 			Advance();
 			return true;
 		}
@@ -118,7 +119,8 @@ ExpressionPointer Parser::ParseBinary(std::size_t level) {
 			ExpressionPointer else_expr = ParseBinary(0);
 			left = std::make_unique<TernaryExpr>(std::move(left), std::move(then_expr), std::move(else_expr), qmark.line, qmark.column);
 		}
-	} else {
+	}
+	else {
 		while (MatchAny(LEVELS[level])) {
 			const Token& op = Previous();
 			ExpressionPointer right = ParseBinary(level + 1);
@@ -140,7 +142,7 @@ ExpressionPointer Parser::Unary() {
 	}
 	else {
 		//result = Primary();
-		result = Postfix(); 
+		result = Postfix();
 	}
 	mDepth--;
 	return result;
@@ -185,8 +187,10 @@ ExpressionPointer Parser::Postfix() {
 		std::vector<std::string> typeArgs;
 		if (Check(TokenType::Less) && dynamic_cast<IdentExpr*>(expr.get()) && IsGenericCallAhead()) {
 			Advance();
-			typeArgs.push_back(ParseType(false));
-			Expect(TokenType::Greater, "expected '>' after type argument");
+			do {
+				typeArgs.push_back(ParseType(false));
+			} while (MatchAny({ TokenType::Comma }));
+			Expect(TokenType::Greater, "expected '>' after type arguments");
 		}
 
 		if (MatchAny({ TokenType::LParen })) {
@@ -205,6 +209,16 @@ ExpressionPointer Parser::Postfix() {
 				line,
 				col
 			);
+		}
+		else if (Check(TokenType::LBracket) && CheckAhead(1, TokenType::RBracket) && dynamic_cast<IdentExpr*>(expr.get())) {
+			std::string typeName = static_cast<IdentExpr*>(expr.get())->name;
+			while (Check(TokenType::LBracket) && CheckAhead(1, TokenType::RBracket)) {
+				Advance();
+				Advance();
+				typeName += "[]";
+			}
+			int line = expr->line, col = expr->column;
+			expr = std::make_unique<TypeExpr>(typeName, line, col);
 		}
 		else if (MatchAny({ TokenType::LBracket })) {
 			ExpressionPointer index = Expression();
@@ -267,6 +281,23 @@ ExpressionPointer Parser::Primary() {
 	}
 	case TokenType::StringStart:
 		return ParseInterpolated();
+	case TokenType::KwInt:
+	case TokenType::KwFloat:
+	case TokenType::KwBool:
+	case TokenType::KwString:
+	case TokenType::KwVoid:
+	case TokenType::KwStruct:
+	case TokenType::KwClass: {
+		Advance();
+		std::string typeName = std::string(t.lexeme);
+		const bool canBeArray = t.type != TokenType::KwStruct && t.type != TokenType::KwClass;
+		while (canBeArray && Check(TokenType::LBracket) && CheckAhead(1, TokenType::RBracket)) {
+			Advance();
+			Advance();
+			typeName += "[]";
+		}
+		return std::make_unique<TypeExpr>(typeName, t.line, t.column);
+	}
 	case TokenType::KwSelf:
 		Advance();
 		return std::make_unique<IdentExpr>("self", t.line, t.column);
@@ -299,7 +330,7 @@ ExpressionPointer Parser::Primary() {
 	case TokenType::LBracket: {
 		Advance();
 		std::vector<ExpressionPointer> elements;
-		
+
 		if (!Check(TokenType::RBracket)) {
 			do {
 				elements.push_back(Expression());
@@ -342,7 +373,7 @@ StatementPointer Parser::Declaration()
 	else if (typeName.empty()) {
 		Fail(name, "cannot infer type of '" + std::string(name.lexeme) + "': add a type or an initializer");
 	}
-	ExpectSemicolon( "expected ';' after declaration");
+	ExpectSemicolon("expected ';' after declaration");
 
 	return std::make_unique<VarDeclStatement>(
 		isMutable,
@@ -374,13 +405,13 @@ StatementPointer Parser::Statement()
 	else if (Check(TokenType::KwFn) || Check(TokenType::KwNative))
 		Fail(Current(), "functions can only be declared at the top level");
 
-	else if (Check(TokenType::KwReturn))   
+	else if (Check(TokenType::KwReturn))
 		result = ParseReturn();
 
-	else if (Check(TokenType::KwBreak))    
+	else if (Check(TokenType::KwBreak))
 		result = ParseBreak();
 
-	else if (Check(TokenType::KwContinue)) 
+	else if (Check(TokenType::KwContinue))
 		result = ParseContinue();
 
 	else if (Check(TokenType::KwFor))
@@ -392,7 +423,7 @@ StatementPointer Parser::Statement()
 	else if (Check(TokenType::KwImport))
 		Fail(Current(), "imports can only appear at the top level");
 
-	else 
+	else
 		result = SimpleStatement();
 
 	mDepth--;
@@ -571,13 +602,21 @@ StatementPointer Parser::ParseFunction()
 	const Token kw = Advance();
 	Token name;
 	std::string fnName;
+	bool isOperator = false;
 	if (Check(TokenType::KwOperator)) {
+		isOperator = true;
 		name = Advance();
 		fnName = ParseOperatorName();
 	}
 	else {
 		name = Expect(TokenType::Identifier, "expected a function name");
 		fnName = std::string(name.lexeme);
+	}
+
+	std::vector<std::string> typeParams;
+	if (Check(TokenType::Less)) {
+		if (isOperator) Fail(Current(), "operators cannot be generic");
+		typeParams = ParseTypeParams();
 	}
 	Expect(TokenType::LParen, "expected '(' after function name");
 
@@ -614,7 +653,7 @@ StatementPointer Parser::ParseFunction()
 		body = ParseBlock();
 	}
 
-	return std::make_unique<FunctionStatement>(
+	auto function = std::make_unique<FunctionStatement>(
 		fnName,
 		std::move(params),
 		std::move(returnType),
@@ -623,6 +662,24 @@ StatementPointer Parser::ParseFunction()
 		kw.line,
 		kw.column
 	);
+	function->typeParams = std::move(typeParams);
+	return function;
+}
+
+std::vector<std::string> Parser::ParseTypeParams()
+{
+	std::vector<std::string> names;
+	Expect(TokenType::Less, "expected '<' before the type parameters");
+	do {
+		const Token param = Expect(TokenType::Identifier, "expected a type parameter name, like T");
+		for (const std::string& seen : names) {
+			if (seen == param.lexeme)
+				Fail(param, "type parameter '" + seen + "' is declared twice");
+		}
+		names.push_back(std::string(param.lexeme));
+	} while (MatchAny({ TokenType::Comma }));
+	Expect(TokenType::Greater, "expected '>' after the type parameters");
+	return names;
 }
 
 StatementPointer Parser::ParseFor()
@@ -630,7 +687,7 @@ StatementPointer Parser::ParseFor()
 	const Token kw = Advance();
 
 	Expect(TokenType::LParen, "expected '(' after 'for'");
-	
+
 	if (Check(TokenType::KwVar) && CheckAhead(2, TokenType::KwIn)) {
 		Advance();
 		const Token name = Expect(TokenType::Identifier, "expected a loop variable name");
@@ -728,13 +785,13 @@ std::string Parser::ParseOperatorName()
 std::string Parser::ParseType(bool allowVoid)
 {
 	std::string base;
-	if (MatchAny({ 
+	if (MatchAny({
 		TokenType::KwInt,
 		TokenType::KwFloat,
 		TokenType::KwBool,
 		TokenType::KwString,
-		TokenType::KwNull})
-		) 
+		TokenType::KwNull })
+		)
 	{
 		base = std::string(Previous().lexeme);
 	}
@@ -884,18 +941,44 @@ bool Parser::CheckAhead(std::size_t offset, TokenType type) const
 bool Parser::IsGenericCallAhead() const
 {
 	std::size_t i = 1;
-	if (!(
-		CheckAhead(i, TokenType::KwInt) || 
-		CheckAhead(i, TokenType::KwFloat) ||
-		CheckAhead(i, TokenType::KwBool) ||
-		CheckAhead(i, TokenType::KwString) ||
-		CheckAhead(i, TokenType::KwNull) ||
-		CheckAhead(i, TokenType::Identifier))) 
+	std::size_t count = 0;
+	std::vector<std::size_t> names;
+
+	while (true) {
+		if (!(
+			CheckAhead(i, TokenType::KwInt) ||
+			CheckAhead(i, TokenType::KwFloat) ||
+			CheckAhead(i, TokenType::KwBool) ||
+			CheckAhead(i, TokenType::KwString) ||
+			CheckAhead(i, TokenType::KwNull) ||
+			CheckAhead(i, TokenType::Identifier)))
+			return false;
+		if (CheckAhead(i, TokenType::Identifier))
+			names.push_back(i);
+		count++;
+		i++;
+		while (CheckAhead(i, TokenType::LBracket) && CheckAhead(i + 1, TokenType::RBracket))
+			i += 2;
+		if (CheckAhead(i, TokenType::QuestionMark))
+			i++;
+		if (CheckAhead(i, TokenType::Comma)) {
+			i++;
+			continue;
+		}
+		break;
+	}
+
+	if (!(CheckAhead(i, TokenType::Greater) && CheckAhead(i + 1, TokenType::LParen)))
 		return false;
-	i++;
-	while (CheckAhead(i, TokenType::LBracket) && CheckAhead(i + 1, TokenType::RBracket))
-		i += 2;
-	return CheckAhead(i, TokenType::Greater) && CheckAhead(i + 1, TokenType::LParen);
+
+	if (count > 1) {
+		for (std::size_t at : names) {
+			const std::string_view lexeme = mTokens[mPos + at].lexeme;
+			if (lexeme.empty() || !std::isupper(static_cast<unsigned char>(lexeme[0])))
+				return false;
+		}
+	}
+	return true;
 }
 
 StatementPointer Parser::ParseTypeDecl()
@@ -917,7 +1000,10 @@ StatementPointer Parser::ParseTypeDecl()
 			const bool isPrivate = MatchAny({ TokenType::KwPrivate });
 			if (Check(TokenType::KwFn)) {
 				if (!isClass) Fail(Current(), "Structs cannot have methods; use a Class");
+				const Token methodStart = Current();
 				StatementPointer m = ParseFunction();
+				if (!static_cast<FunctionStatement*>(m.get())->typeParams.empty())
+					Fail(methodStart, "methods cannot have type parameters yet; use a generic function instead");
 				static_cast<FunctionStatement*>(m.get())->isPrivate = isPrivate;
 				methods.push_back(std::move(m));
 			}
@@ -997,7 +1083,7 @@ Field Parser::ParseField(bool isPrivate)
 	ExpressionPointer init;
 	if (MatchAny({ TokenType::Equal })) init = Expression();
 	ExpectSemicolon("expected ';' after field");
-	return Field{ 
+	return Field{
 		kw.type == TokenType::KwVar,
 		isPrivate,
 		std::string(name.lexeme),

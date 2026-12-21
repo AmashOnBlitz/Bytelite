@@ -818,6 +818,11 @@ bytevite_build_run_test(br_named_struct_init
     "NAMED STRUCT INIT TESTS PASSED\n"
 )
 
+bytevite_build_run_test(br_generics_functions
+    "src/tests/build_run/generics_functions.byt" 0
+    "5\nhello\n9\n2\n4\n3\n2\n1:x\ny:2\nint\ngeneric\ngeneric\n27\n6\n5\n7\n4\n(1, 2)\nGENERIC FUNCTION TESTS PASSED\n"
+)
+
 function(bytevite_error_test name source expected)
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND}
@@ -832,6 +837,10 @@ endfunction()
 bytevite_error_test(err_native_errors
     "src/tests/errors/native_errors.byt"
     "src/tests/errors/native_errors.expected")
+
+bytevite_error_test(err_generics_errors
+    "src/tests/errors/generics_errors.byt"
+    "src/tests/errors/generics_errors.expected")
 
 bytevite_error_test(err_native_no_import
     "src/tests/errors/native_no_import.byt"
