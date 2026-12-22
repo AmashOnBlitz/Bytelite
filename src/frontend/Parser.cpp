@@ -694,8 +694,11 @@ StatementPointer Parser::ParseFor()
 
 		Expect(TokenType::KwIn, "expected 'in' after loop variable");
 		ExpressionPointer start = Expression();
-		Expect(TokenType::DotDot, "expected '..' in range loop");
-		ExpressionPointer end = Expression();
+		ExpressionPointer end;
+		if (!Check(TokenType::RParen)) {
+			Expect(TokenType::DotDot, "expected '..' in range loop");
+			end = Expression();
+		}
 		Expect(TokenType::RParen, "expected ')' after range");
 
 		StatementPointer body = Body();

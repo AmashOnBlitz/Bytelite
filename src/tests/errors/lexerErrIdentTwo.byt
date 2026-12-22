@@ -1,0 +1,4 @@
+fn Greet(name: String) -> Void {
+    print("Welcome ${name}!");
+    some err here
+}

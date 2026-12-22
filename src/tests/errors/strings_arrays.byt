@@ -1,0 +1,14 @@
+fn main() -> Int
+{
+    var s = "abc";
+    s[0] = "x";
+    var n = s.size();
+    var a = [1, 2];
+    var j = a.join(",");
+    var b = [true];
+    b.sort();
+    for (var x in 5) {
+        print(x);
+    }
+    return 0;
+}

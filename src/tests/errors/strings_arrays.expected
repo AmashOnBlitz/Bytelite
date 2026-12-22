@@ -1,0 +1,5 @@
+4:10 a String can't be changed; build a new one with substring or replace
+5:13 String has no method 'size'
+7:13 join only works on String[], but this holds Int
+9:5 sort only works on Int[], Float[] and String[], but this holds Bool
+10:19 'for ... in' needs an array or a range like 0..10, but this is Int

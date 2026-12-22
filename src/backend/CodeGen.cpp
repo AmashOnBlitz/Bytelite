@@ -274,7 +274,339 @@ llvm::Value* CodeGen::ArrayMethod(
 			RuntimeFunction("bl_array_concat", ptr, { ptr, ptr, integer }),
 			{ array, args[0], elemSize });
 	}
+	if (name == "clone")
+		return RuntimeCall("bl_array_slice", ptr, { array, mBuilder.getInt64(0), ArrayLength(array), elemSize });
+	if (name == "slice") {
+		llvm::Value* end = args.size() == 2 ? args[1] : ArrayLength(array);
+		return RuntimeCall("bl_array_slice", ptr, { array, args[0], end, elemSize });
+	}
+	if (name == "reverse") {
+		RuntimeCall("bl_array_reverse", mBuilder.getVoidTy(), { array, elemSize });
+		return array;
+	}
+	if (name == "sort") {
+		std::string sorter = "bl_array_sort_str";
+		if (elementType == mTypes.Int())
+			sorter = "bl_array_sort_int";
+		else if (elementType == mTypes.Float())
+			sorter = "bl_array_sort_float";
+
+		RuntimeCall(sorter, mBuilder.getVoidTy(), { array });
+		return array;
+	}
+	if (name == "clear") {
+		mBuilder.CreateStore(mBuilder.getInt64(0), mBuilder.CreateStructGEP(ArrayHeader(), array, 0));
+		return array;
+	}
+	if (name == "isEmpty") {
+		return mBuilder.CreateICmpEQ(ArrayLength(array), mBuilder.getInt64(0));
+	}
+	if (name == "join")
+		return RuntimeCall("bl_str_join", ptr, { array, args[0] });
 	Unsupported(line, column, "array method '" + name + "'");
+}
+
+llvm::Value* CodeGen::RuntimeCall(
+	const std::string& name,
+	llvm::Type* result,
+	const std::vector<llvm::Value*>& args)
+{
+	std::vector<llvm::Type*> params;
+	for (llvm::Value* arg : args)
+		params.push_back(arg->getType());
+
+	return mBuilder.CreateCall(RuntimeFunction(name, result, params), args);
+}
+
+llvm::Value* CodeGen::StringMethod(const CallExpr& call)
+{
+	auto* member = dynamic_cast<const MemberExpr*>(call.callee.get());
+	llvm::Value* text = Expr(*member->object);
+
+	std::vector<llvm::Value*> args = { text };
+	for (const auto& argument : call.args)
+		args.push_back(Expr(*argument));
+
+	llvm::Type* ptr = mBuilder.getPtrTy();
+	llvm::Type* integer = mBuilder.getInt64Ty();
+	llvm::Type* flag = mBuilder.getInt1Ty();
+	const std::string& name = call.stringMethod;
+
+	StoreLine(call.line);
+	SetLoc(call.line, call.column);
+
+	if (name == "length")
+		return ArrayLength(text);
+	if (name == "substring") {
+		if (args.size() == 2)
+			args.push_back(ArrayLength(text));
+		return RuntimeCall("bl_str_sub", ptr, args);
+	}
+	if (name == "indexOf")
+		return RuntimeCall("bl_str_index_of", integer, args);
+	if (name == "contains") {
+		llvm::Value* at = RuntimeCall("bl_str_index_of", integer, args);
+		return mBuilder.CreateICmpSGE(at, mBuilder.getInt64(0));
+	}
+	if (name == "startsWith")
+		return RuntimeCall("bl_str_starts_with", flag, args);
+	if (name == "endsWith")
+		return RuntimeCall("bl_str_ends_with", flag, args);
+	if (name == "trim")
+		return RuntimeCall("bl_str_trim", ptr, args);
+	if (name == "toUpper")
+		return RuntimeCall("bl_str_upper", ptr, args);
+	if (name == "toLower")
+		return RuntimeCall("bl_str_lower", ptr, args);
+	if (name == "split")
+		return RuntimeCall("bl_str_split", ptr, args);
+	if (name == "replace")
+		return RuntimeCall("bl_str_replace", ptr, args);
+
+	Unsupported(call.line, call.column, "String method '" + name + "'");
+}
+
+llvm::Value* CodeGen::EmitBuiltin(const CallExpr& call)
+{
+	llvm::Value* value = Expr(*call.args[0]);
+	StoreLine(call.line);
+	SetLoc(call.line, call.column);
+
+	if (call.builtin == "copy")
+		return CopyValue(value, call.args[0]->type, call.line, call.column);
+
+	const bool isInt = call.builtin == "tryParseInt";
+	llvm::Type* numberType = isInt ? mBuilder.getInt64Ty() : mBuilder.getDoubleTy();
+
+	llvm::AllocaInst* slot = EntryAlloca(numberType, "parse");
+	mBuilder.CreateStore(llvm::Constant::getNullValue(numberType), slot);
+
+	llvm::Value* ok = RuntimeCall(
+		isInt ? "bl_try_parse_int" : "bl_try_parse_float",
+		mBuilder.getInt1Ty(),
+		{ value, slot }
+	);
+
+	llvm::Value* result = llvm::PoisonValue::get(LowerType(call.type, call.line, call.column));
+	result = mBuilder.CreateInsertValue(result, mBuilder.CreateNot(ok), 0);
+	return mBuilder.CreateInsertValue(result, mBuilder.CreateLoad(numberType, slot), 1);
+}
+
+llvm::Value* CodeGen::ValuesEqual(
+	llvm::Value* left,
+	llvm::Value* right,
+	const Type* type,
+	const FunctionSymbol* equals,
+	int line,
+	int column)
+{
+	if (equals)
+		return CallUser(*equals, { left, right }, line, column);
+
+	if (type->kind == TypeKind::Nullable) {
+		llvm::Value* leftNull = mBuilder.CreateExtractValue(left, 0);
+		llvm::Value* rightNull = mBuilder.CreateExtractValue(right, 0);
+		llvm::Value* same = ValuesEqual(
+			mBuilder.CreateExtractValue(left, 1),
+			mBuilder.CreateExtractValue(right, 1),
+			type->GetUnderlying(),
+			nullptr,
+			line,
+			column
+		);
+		llvm::Value* bothNull = mBuilder.CreateAnd(leftNull, rightNull);
+		llvm::Value* neitherNull = mBuilder.CreateAnd(mBuilder.CreateNot(leftNull), mBuilder.CreateNot(rightNull));
+		return mBuilder.CreateOr(bothNull, mBuilder.CreateAnd(neitherNull, same));
+	}
+
+	if (type == mTypes.String())
+		return EmitStringOp("==", left, right);
+	return Compare("==", type, left, right);
+}
+
+llvm::Value* CodeGen::SearchArray(const CallExpr& call)
+{
+	auto* member = dynamic_cast<const MemberExpr*>(call.callee.get());
+	const Type* elementType = member->object->type->element;
+
+	llvm::Value* array = Expr(*member->object);
+	llvm::Value* wanted = Expr(*call.args[0]);
+	llvm::Type* elementTy = LowerType(elementType, call.line, call.column);
+	llvm::Type* integer = mBuilder.getInt64Ty();
+	ArrayHeader();
+	SetLoc(call.line, call.column);
+
+	llvm::AllocaInst* index = EntryAlloca(integer, "find.i");
+	llvm::AllocaInst* found = EntryAlloca(integer, "find.at");
+	mBuilder.CreateStore(mBuilder.getInt64(0), index);
+	mBuilder.CreateStore(llvm::ConstantInt::getSigned(mBuilder.getInt64Ty(), -1), found);
+
+	llvm::BasicBlock* checkBlock = Block("find.check");
+	llvm::BasicBlock* bodyBlock = Block("find.body");
+	llvm::BasicBlock* hitBlock = Block("find.hit");
+	llvm::BasicBlock* nextBlock = Block("find.next");
+	llvm::BasicBlock* endBlock = Block("find.end");
+	mBuilder.CreateBr(checkBlock);
+
+	mBuilder.SetInsertPoint(checkBlock);
+	llvm::Value* i = mBuilder.CreateLoad(integer, index);
+	mBuilder.CreateCondBr(mBuilder.CreateICmpSLT(i, ArrayLength(array)), bodyBlock, endBlock);
+
+	mBuilder.SetInsertPoint(bodyBlock);
+	llvm::Value* element = mBuilder.CreateLoad(
+		elementTy,
+		mBuilder.CreateGEP(elementTy, ArrayDataPtr(array), { i })
+	);
+	llvm::Value* same = ValuesEqual(element, wanted, elementType, call.elementEquals, call.line, call.column);
+	mBuilder.CreateCondBr(same, hitBlock, nextBlock);
+
+	mBuilder.SetInsertPoint(hitBlock);
+	mBuilder.CreateStore(i, found);
+	mBuilder.CreateBr(endBlock);
+
+	mBuilder.SetInsertPoint(nextBlock);
+	mBuilder.CreateStore(mBuilder.CreateAdd(i, mBuilder.getInt64(1)), index);
+	mBuilder.CreateBr(checkBlock);
+
+	mBuilder.SetInsertPoint(endBlock);
+	return mBuilder.CreateLoad(integer, found);
+}
+
+bool CodeGen::NeedsCopy(const Type* type) const
+{
+	if (type->kind == TypeKind::Array)
+		return true;
+	if (type->kind == TypeKind::Nullable)
+		return NeedsCopy(type->GetUnderlying());
+	if (type->kind == TypeKind::Struct) {
+		for (const FieldInfo& field : type->fields) {
+			if (NeedsCopy(field.type))
+				return true;
+		}
+	}
+	return false;
+}
+
+llvm::Value* CodeGen::CopyValue(llvm::Value* value, const Type* type, int line, int column)
+{
+	if (!NeedsCopy(type))
+		return value;
+
+	if (type->kind == TypeKind::Array)
+		return mBuilder.CreateCall(CopyFunction(type, line, column), { value });
+
+	if (type->kind == TypeKind::Struct) {
+		StructFor(type, line, column);
+		const std::vector<unsigned> fieldMap = mStructFieldIndexMap[type];
+
+		for (std::size_t i = 0; i < type->fields.size(); i++) {
+			const Type* fieldType = type->fields[i].type;
+			if (!NeedsCopy(fieldType)) continue;
+
+			llvm::Value* piece = mBuilder.CreateExtractValue(value, fieldMap[i]);
+			value = mBuilder.CreateInsertValue(value, CopyValue(piece, fieldType, line, column), fieldMap[i]);
+		}
+		return value;
+	}
+
+	llvm::Value* isNull = mBuilder.CreateExtractValue(value, 0);
+	llvm::BasicBlock* startBlock = mBuilder.GetInsertBlock();
+	llvm::BasicBlock* valueBlock = Block("copy.value");
+	llvm::BasicBlock* mergeBlock = Block("copy.merge");
+	mBuilder.CreateCondBr(isNull, mergeBlock, valueBlock);
+
+	mBuilder.SetInsertPoint(valueBlock);
+	llvm::Value* inner = mBuilder.CreateExtractValue(value, 1);
+	llvm::Value* copied = mBuilder.CreateInsertValue(
+		value,
+		CopyValue(inner, type->GetUnderlying(), line, column),
+		1
+	);
+	llvm::BasicBlock* valueEnd = mBuilder.GetInsertBlock();
+	mBuilder.CreateBr(mergeBlock);
+
+	mBuilder.SetInsertPoint(mergeBlock);
+	llvm::PHINode* phi = mBuilder.CreatePHI(value->getType(), 2);
+	phi->addIncoming(value, startBlock);
+	phi->addIncoming(copied, valueEnd);
+	return phi;
+}
+
+llvm::Function* CodeGen::CopyFunction(const Type* type, int line, int column)
+{
+	auto existing = mCopies.find(type);
+	if (existing != mCopies.end())
+		return existing->second;
+
+	llvm::Type* ptr = mBuilder.getPtrTy();
+	llvm::Type* integer = mBuilder.getInt64Ty();
+	const Type* elementType = type->element;
+	llvm::Type* elementTy = LowerType(elementType, line, column);
+	ArrayHeader();
+
+	auto* signature = llvm::FunctionType::get(ptr, { ptr }, false);
+	auto* function = llvm::Function::Create(
+		signature,
+		llvm::Function::InternalLinkage,
+		"bl_copy",
+		mModule.get()
+	);
+	mCopies[type] = function;
+
+	llvm::IRBuilder<>::InsertPointGuard guard(mBuilder);
+	llvm::Function* caller = mCurrent;
+	mCurrent = function;
+	mBuilder.SetCurrentDebugLocation(llvm::DebugLoc());
+
+	llvm::BasicBlock* entry = Block("entry");
+	llvm::BasicBlock* nullBlock = Block("copy.null");
+	llvm::BasicBlock* fullBlock = Block("copy.full");
+	mBuilder.SetInsertPoint(entry);
+
+	llvm::Value* source = function->getArg(0);
+	mBuilder.CreateCondBr(
+		mBuilder.CreateICmpEQ(source, llvm::ConstantPointerNull::get(mBuilder.getPtrTy())),
+		nullBlock,
+		fullBlock
+	);
+
+	mBuilder.SetInsertPoint(nullBlock);
+	mBuilder.CreateRet(source);
+
+	mBuilder.SetInsertPoint(fullBlock);
+	llvm::Value* length = ArrayLength(source);
+	llvm::Value* result = RuntimeCall(
+		"bl_array_slice",
+		ptr,
+		{ source, mBuilder.getInt64(0), length, SizeOf(elementTy) }
+	);
+
+	if (NeedsCopy(elementType)) {
+		llvm::AllocaInst* index = EntryAlloca(integer, "copy.i");
+		mBuilder.CreateStore(mBuilder.getInt64(0), index);
+
+		llvm::BasicBlock* checkBlock = Block("copy.check");
+		llvm::BasicBlock* bodyBlock = Block("copy.body");
+		llvm::BasicBlock* endBlock = Block("copy.end");
+		mBuilder.CreateBr(checkBlock);
+
+		mBuilder.SetInsertPoint(checkBlock);
+		llvm::Value* i = mBuilder.CreateLoad(integer, index);
+		mBuilder.CreateCondBr(mBuilder.CreateICmpSLT(i, length), bodyBlock, endBlock);
+
+		mBuilder.SetInsertPoint(bodyBlock);
+		llvm::Value* place = mBuilder.CreateGEP(elementTy, ArrayDataPtr(result), { i });
+		llvm::Value* element = mBuilder.CreateLoad(elementTy, place);
+		mBuilder.CreateStore(CopyValue(element, elementType, line, column), place);
+		mBuilder.CreateStore(mBuilder.CreateAdd(i, mBuilder.getInt64(1)), index);
+		mBuilder.CreateBr(checkBlock);
+
+		mBuilder.SetInsertPoint(endBlock);
+	}
+	mBuilder.CreateRet(result);
+
+	mCurrent = caller;
+	return function;
 }
 
 llvm::Function* CodeGen::FunctionFor(const FunctionSymbol& symbol, int line, int column)
@@ -770,6 +1102,46 @@ void CodeGen::EmitFor(const ForStatement& stmt)
 
 void CodeGen::EmitForRange(const ForRange& stmt)
 {
+	if (!stmt.end) {
+		const Type* elementType = stmt.start->type->element;
+		llvm::Type* elementTy = LowerType(elementType, stmt.line, stmt.column);
+		llvm::Type* integer = mBuilder.getInt64Ty();
+		ArrayHeader();
+
+		llvm::Value* array = Expr(*stmt.start);
+		llvm::AllocaInst* index = EntryAlloca(integer, "each.i");
+		llvm::AllocaInst* item = EntryAlloca(elementTy, stmt.name);
+		mBuilder.CreateStore(mBuilder.getInt64(0), index);
+		mLocals[stmt.symbolId] = item;
+
+		llvm::BasicBlock* checkBlock = Block("each.check");
+		llvm::BasicBlock* bodyBlock = Block("each.body");
+		llvm::BasicBlock* stepBlock = Block("each.step");
+		llvm::BasicBlock* endBlock = Block("each.end");
+		mBuilder.CreateBr(checkBlock);
+
+		mBuilder.SetInsertPoint(checkBlock);
+		llvm::Value* i = mBuilder.CreateLoad(integer, index);
+		mBuilder.CreateCondBr(mBuilder.CreateICmpSLT(i, ArrayLength(array)), bodyBlock, endBlock);
+
+		mBuilder.SetInsertPoint(bodyBlock);
+		llvm::Value* place = mBuilder.CreateGEP(elementTy, ArrayDataPtr(array), { i });
+		mBuilder.CreateStore(mBuilder.CreateLoad(elementTy, place), item);
+		mLoops.push_back({ stepBlock, endBlock });
+		EmitStatement(*stmt.body);
+		mLoops.pop_back();
+		if (!Terminated())
+			mBuilder.CreateBr(stepBlock);
+
+		mBuilder.SetInsertPoint(stepBlock);
+		llvm::Value* current = mBuilder.CreateLoad(integer, index);
+		mBuilder.CreateStore(mBuilder.CreateAdd(current, mBuilder.getInt64(1)), index);
+		mBuilder.CreateBr(checkBlock);
+
+		mBuilder.SetInsertPoint(endBlock);
+		return;
+	}
+
 	llvm::Value* start = Expr(*stmt.start);
 	llvm::Value* end = Expr(*stmt.end);
 
@@ -926,6 +1298,13 @@ llvm::Value* CodeGen::EmitArray(const ArrayExpr& array)
 
 llvm::Value* CodeGen::EmitIndex(const IndexExpr& index)
 {
+	if (index.object->type == mTypes.String()) {
+		llvm::Value* text = Expr(*index.object);
+		llvm::Value* position = Expr(*index.index);
+		StoreLine(index.line);
+		return RuntimeCall("bl_str_at", mBuilder.getPtrTy(), { text, position });
+	}
+
 	if (index.userOperator) {
 		llvm::Value* object = Expr(*index.object);
 		llvm::Value* position = Expr(*index.index);
@@ -1240,6 +1619,19 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
 	if (call.constructs)
 		return EmitConstruct(call);
 
+	if (!call.builtin.empty())
+		return EmitBuiltin(call);
+
+	if (!call.stringMethod.empty())
+		return StringMethod(call);
+
+	if (call.arrayMethod == "indexOf")
+		return SearchArray(call);
+	if (call.arrayMethod == "contains") {
+		llvm::Value* at = SearchArray(call);
+		return mBuilder.CreateICmpSGE(at, mBuilder.getInt64(0));
+	}
+
 	if (!call.arrayMethod.empty()) {
 		auto* member = dynamic_cast<const MemberExpr*>(call.callee.get());
 		llvm::Value* array = Expr(*member->object);
@@ -1527,23 +1919,32 @@ llvm::Value* CodeGen::FieldPlaceForNullAware(const NullAwareMemberExpr& member, 
 
 llvm::Value* CodeGen::EmitText(const Expression& expr, const FunctionSymbol* converter)
 {
-	llvm::Value* value = Expr(expr);
+	return ValueText(Expr(expr), expr.type, converter, expr.line, expr.column);
+}
+
+llvm::Value* CodeGen::ValueText(
+	llvm::Value* value,
+	const Type* type,
+	const FunctionSymbol* converter,
+	int line,
+	int column)
+{
 	llvm::Type* ptr = mBuilder.getPtrTy();
 
-	auto toText = [&](llvm::Value* piece, const Type* type) -> llvm::Value* {
-		if (converter)
-			return mBuilder.CreateCall(FunctionFor(*converter, expr.line, expr.column), { piece });
-		if (type == mTypes.String())
-			return piece;
-		if (type == mTypes.Int())
-			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Int", ptr, { mBuilder.getInt64Ty() }), { piece });
-		if (type == mTypes.Float())
-			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Float", ptr, { mBuilder.getDoubleTy() }), { piece });
-		return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Bool", ptr, { mBuilder.getInt1Ty() }), { piece });
-	};
+	if (type->kind == TypeKind::Array)
+		return ArrayText(value, type, converter, line, column);
 
-	if (expr.type->kind != TypeKind::Nullable)
-		return toText(value, expr.type);
+	if (type->kind != TypeKind::Nullable) {
+		if (converter)
+			return mBuilder.CreateCall(FunctionFor(*converter, line, column), { value });
+		if (type == mTypes.String())
+			return value;
+		if (type == mTypes.Int())
+			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Int", ptr, { mBuilder.getInt64Ty() }), { value });
+		if (type == mTypes.Float())
+			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Float", ptr, { mBuilder.getDoubleTy() }), { value });
+		return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Bool", ptr, { mBuilder.getInt1Ty() }), { value });
+	}
 
 	llvm::Value* isNull = mBuilder.CreateExtractValue(value, 0);
 	llvm::Value* inner = mBuilder.CreateExtractValue(value, 1);
@@ -1558,7 +1959,7 @@ llvm::Value* CodeGen::EmitText(const Expression& expr, const FunctionSymbol* con
 	mBuilder.CreateBr(mergeBlock);
 
 	mBuilder.SetInsertPoint(valueBlock);
-	llvm::Value* valueText = toText(inner, expr.type->GetUnderlying());
+	llvm::Value* valueText = ValueText(inner, type->GetUnderlying(), converter, line, column);
 	llvm::BasicBlock* valueEnd = mBuilder.GetInsertBlock();
 	mBuilder.CreateBr(mergeBlock);
 
@@ -1569,11 +1970,58 @@ llvm::Value* CodeGen::EmitText(const Expression& expr, const FunctionSymbol* con
 	return phi;
 }
 
+llvm::Value* CodeGen::ArrayText(
+	llvm::Value* array,
+	const Type* type,
+	const FunctionSymbol* converter,
+	int line,
+	int column) {
+	llvm::Type* ptr = mBuilder.getPtrTy();
+	llvm::Type* integer = mBuilder.getInt64Ty();
+	const Type* elementType = type->element;
+	llvm::Type* elementTy = LowerType(elementType, line, column);
+	ArrayHeader();
+
+	llvm::Value* length = ArrayLength(array);
+	llvm::Value* pieces = NewArray(ptr, length);
+	llvm::AllocaInst* index = EntryAlloca(integer, "text.i");
+	mBuilder.CreateStore(mBuilder.getInt64(0), index);
+
+	llvm::BasicBlock* checkBlock = Block("text.check");
+	llvm::BasicBlock* bodyBlock = Block("text.body");
+	llvm::BasicBlock* endBlock = Block("text.end");
+	mBuilder.CreateBr(checkBlock);
+
+	mBuilder.SetInsertPoint(checkBlock);
+	llvm::Value* i = mBuilder.CreateLoad(integer, index);
+	mBuilder.CreateCondBr(mBuilder.CreateICmpSLT(i, length), bodyBlock, endBlock);
+
+	mBuilder.SetInsertPoint(bodyBlock);
+	llvm::Value* element = mBuilder.CreateLoad(
+		elementTy,
+		mBuilder.CreateGEP(elementTy, ArrayDataPtr(array), { i })
+	);
+	llvm::Value* piece = ValueText(element, elementType, converter, line, column);
+	mBuilder.CreateStore(piece, mBuilder.CreateGEP(ptr, ArrayDataPtr(pieces), { i }));
+	mBuilder.CreateStore(mBuilder.CreateAdd(i, mBuilder.getInt64(1)), index);
+	mBuilder.CreateBr(checkBlock);
+
+	mBuilder.SetInsertPoint(endBlock);
+	llvm::Value* joined = RuntimeCall("bl_str_join", ptr, { pieces, StringConstant(", ") });
+	llvm::Value* opened = EmitStringOp("+", StringConstant("["), joined);
+	return EmitStringOp("+", opened, StringConstant("]"));
+}
+
 llvm::Value* CodeGen::EmitStringOp(const std::string& op, llvm::Value* left, llvm::Value* right)
 {
 	llvm::Type* ptr = mBuilder.getPtrTy();
 	if (op == "+")
 		return mBuilder.CreateCall(RuntimeFunction("bl_str_concat", ptr, { ptr, ptr }), { left, right });
+
+	if (op != "==" && op != "!=") {
+		llvm::Value* order = RuntimeCall("bl_str_compare", mBuilder.getInt64Ty(), { left, right });
+		return Compare(op, mTypes.Int(), order, mBuilder.getInt64(0));
+	}
 
 	llvm::Value* same = mBuilder.CreateCall(
 		RuntimeFunction("bl_str_eq", mBuilder.getInt1Ty(), { ptr, ptr }),

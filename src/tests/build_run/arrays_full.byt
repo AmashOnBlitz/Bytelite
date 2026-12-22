@@ -1,0 +1,123 @@
+Struct Point
+{
+    var x: Int;
+    var y: Int;
+}
+
+Struct Bag
+{
+    var items: Int[];
+}
+
+fn operator==(a: Point, b: Point) -> Bool
+{
+    return a.x == b.x and a.y == b.y;
+}
+
+fn toString(p: Point) -> String
+{
+    return "(${p.x}, ${p.y})";
+}
+
+fn check(ok: Bool, what: String) -> Void
+{
+    if (not ok) {
+        print("FAIL " + what);
+    }
+}
+
+fn main() -> Int
+{
+    var a = [3, 1, 2];
+    check(a.contains(2), "contains");
+    check(not a.contains(9), "contains missing");
+    check(a.indexOf(1) == 1, "indexOf");
+    check(a.indexOf(9) == -1, "indexOf missing");
+
+    var b = a.clone();
+    b.sort();
+    check("${b}" == "[1, 2, 3]", "sort");
+    check("${a}" == "[3, 1, 2]", "clone untouched");
+
+    b.reverse();
+    check("${b}" == "[3, 2, 1]", "reverse");
+    check("${b.slice(1)}" == "[2, 1]", "slice 1");
+    check("${b.slice(0, 2)}" == "[3, 2]", "slice 2");
+    check(b.slice(3).isEmpty(), "slice end");
+
+    b.clear();
+    check(b.isEmpty(), "clear");
+    check(b.length() == 0, "clear length");
+    b.push(5);
+    check("${b}" == "[5]", "push after clear");
+
+    var floats = [2.5, -1.0, 10.0];
+    floats.sort();
+    check("${floats}" == "[-1.0, 2.5, 10.0]", "float sort");
+    check(floats.contains(10), "int widens to float");
+
+    var names = ["bo", "al", "cy"];
+    names.sort();
+    check(names.join(",") == "al,bo,cy", "string sort");
+    check(names.indexOf("cy") == 2, "string indexOf");
+
+    var flags = [true, false];
+    check("${flags}" == "[true, false]", "bool text");
+
+    var maybe: Int?[] = [1, null, 3];
+    check("${maybe}" == "[1, null, 3]", "nullable text");
+    check(maybe.indexOf(null) == 1, "nullable indexOf");
+
+    var sum = 0;
+    for (var x in a) {
+        if (x == 1) {
+            continue;
+        }
+        sum += x;
+    }
+    check(sum == 5, "for in");
+
+    var seen = 0;
+    for (var x in a) {
+        x = 100;
+        seen++;
+        if (seen == 2) {
+            break;
+        }
+    }
+    check(seen == 2, "for in break");
+    check(a[0] == 3, "for in copy");
+
+    var grid = [[1, 2], [3]];
+    var deep = copy(grid);
+    var shallow = grid.clone();
+    grid[0][0] = 99;
+    check(deep[0][0] == 1, "deep copy");
+    check(shallow[0][0] == 99, "shallow clone");
+
+    var bags = [Bag([1])];
+    var other = copy(bags);
+    bags[0].items[0] = 5;
+    check(other[0].items[0] == 1, "deep copy struct");
+
+    var nested: Int[][] = [[1], []];
+    check("${nested}" == "[[1], []]", "nested text");
+
+    var points = [Point(1, 2), Point(3, 4)];
+    check(points.indexOf(Point(3, 4)) == 1, "struct indexOf");
+    check("${points}" == "[(1, 2), (3, 4)]", "struct text");
+
+    var empty: Int[] = [];
+    for (var x in empty) {
+        print("FAIL empty loop");
+    }
+    empty.sort();
+    empty.reverse();
+
+    print([1, 2, 3]);
+    write(["x", "y"]);
+    print();
+    print(empty);
+    print("ARRAY TESTS PASSED");
+    return 0;
+}

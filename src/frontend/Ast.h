@@ -43,6 +43,38 @@ inline std::string SubstituteType(const std::string& type, const TypeBindings& b
 	return out;
 }
 
+inline int HexValue(char c) {
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+inline void AppendUtf8(std::string& out, unsigned long code)
+{
+	if (code < 0x80) {
+		out += static_cast<char>(code);
+	}
+	else if (code < 0x800) {
+		out += static_cast<char>(0xC0 | (code >> 6));
+		out += static_cast<char>(0x80 | (code & 0x3F));
+	}
+	else if (code < 0x10000) {
+		out += static_cast<char>(0xE0 | (code >> 12));
+		out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+		out += static_cast<char>(0x80 | (code & 0x3F));
+	}
+	else {
+		out += static_cast<char>(0xF0 | (code >> 18));
+		out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+		out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+		out += static_cast<char>(0x80 | (code & 0x3F));
+	}
+}
+
 inline std::string Unescape(std::string_view raw)
 {
 	std::string out;
@@ -54,6 +86,27 @@ inline std::string Unescape(std::string_view raw)
 			case 't': out += '\t'; break;
 			case 'r': out += '\r'; break;
 			case '0': out += '\0'; break;
+			case 'a': out += '\a'; break;
+			case 'b': out += '\b'; break;
+			case 'f': out += '\f'; break;
+			case 'v': out += '\v'; break;
+			case 'x':
+				if (i + 2 < raw.size()) {
+					out += static_cast<char>(HexValue(raw[i + 1]) * 16 + HexValue(raw[i + 2]));
+					i += 2;
+				}
+				break;
+			case 'u': {
+				unsigned long code = 0;
+				std::size_t at = i + 2;
+				while (at < raw.size() && raw[at] != '}') {
+					code = code * 16 + HexValue(raw[at]);
+					at++;
+				}
+				AppendUtf8(out, code);
+				i = at;
+				break;
+			}
 			default:  out += e;    break;
 			}
 		}
@@ -642,7 +695,7 @@ public:
 	OVERRIDE__TO_STRING__FUNCTION{
 	std::string s = "(for-range " + name
 		+ " " + start->ToString()
-		+ " " + end->ToString()
+		+ (end ? " " + end->ToString() : std::string())
 		+ " " + body->ToString();
 	return s + ")";
 	}
@@ -755,6 +808,9 @@ public:
 	const FunctionSymbol* target = nullptr;
 	const Type* constructs = nullptr;
 	std::string arrayMethod;
+	std::string stringMethod;
+	std::string builtin;
+	const FunctionSymbol* elementEquals = nullptr;
 	CallExpr(ExpressionPointer c, std::vector<ExpressionPointer> a,
 			 std::vector<std::string> ta, int l, int col)
 		: Expression(l, col), callee(std::move(c)), args(std::move(a)), typeArgs(std::move(ta)) {

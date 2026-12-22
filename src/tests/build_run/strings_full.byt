@@ -1,0 +1,64 @@
+fn check(ok: Bool, what: String) -> Void
+{
+    if (not ok) {
+        print("FAIL " + what);
+    }
+}
+
+fn main() -> Int
+{
+    var s = "Hello, World";
+    check(s.length() == 12, "length");
+    check(s.length == 12, "length property");
+    check(s[0] == "H", "index");
+    check(s.substring(7) == "World", "substring 1");
+    check(s.substring(0, 5) == "Hello", "substring 2");
+    check(s.substring(12) == "", "substring end");
+    check(s.contains("World"), "contains");
+    check(not s.contains("world"), "contains case");
+    check(s.indexOf("o") == 4, "indexOf");
+    check(s.indexOf("z") == -1, "indexOf missing");
+    check(s.startsWith("Hell"), "startsWith");
+    check(s.endsWith("rld"), "endsWith");
+    check(s.toUpper() == "HELLO, WORLD", "toUpper");
+    check(s.toLower() == "hello, world", "toLower");
+    check(s.replace("l", "L") == "HeLLo, WorLd", "replace");
+    check(s.replace("", "x") == s, "replace empty");
+
+    var padded = "   hi  ";
+    check(padded.trim() == "hi", "trim");
+
+    var csv = "a,,b";
+    var parts = csv.split(",");
+    check(parts.length() == 3, "split count");
+    check(parts[1] == "", "split empty piece");
+    check(parts.join("-") == "a--b", "join");
+
+    var word = "abc";
+    check(word.split("").join(".") == "a.b.c", "split chars");
+
+    check("abc" < "abd", "less");
+    check("ab" < "abc", "prefix less");
+    check("Z" < "a", "byte order");
+    check("b" > "a", "greater");
+    check("a" <= "a", "less equal");
+    check("a" >= "a", "greater equal");
+
+    var good = tryParseInt("42");
+    var bad = tryParseInt("4x");
+    check(good == 42, "tryParseInt");
+    check(bad == null, "tryParseInt bad");
+    check((tryParseInt(" -7 ") ?? 0) == -7, "tryParseInt spaces");
+    check((tryParseInt("+5") ?? 0) == 5, "tryParseInt plus");
+    check(tryParseInt("") == null, "tryParseInt empty");
+    check(tryParseInt("+-5") == null, "tryParseInt signs");
+    check(tryParseInt("99999999999999999999") == null, "tryParseInt overflow");
+    check((tryParseFloat("2.5") ?? 0.0) == 2.5, "tryParseFloat");
+    check((tryParseFloat("1e3") ?? 0.0) == 1000.0, "tryParseFloat exponent");
+    check(tryParseFloat("inf") == null, "tryParseFloat inf");
+    check(tryParseFloat("abc") == null, "tryParseFloat bad");
+    check("${bad}" == "null", "null text");
+
+    print("STRING TESTS PASSED");
+    return 0;
+}

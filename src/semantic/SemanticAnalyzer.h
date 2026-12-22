@@ -163,6 +163,20 @@ private:
 		CallExpr& call,
 		const Type* elementType,
 		const std::vector<const Type*>& argTypes);
+	const Type* CheckStringMethod(
+		CallExpr& call,
+		const std::vector<const Type*>& argTypes,
+		bool argsOk
+	);
+	const Type* CheckBuiltin(
+		CallExpr& call,
+		const std::string& name,
+		const std::vector<const Type*>& argTypes,
+		bool argsOk,
+		bool hasOwn
+	);
+	bool CanCompare(const Type* type, const FunctionSymbol*& equals);
+	bool TextConverter(const Type* type, const FunctionSymbol*& converter);
 	const Type* CheckIndex(IndexExpr& index);
 	const Type* CheckArray(ArrayExpr& array, const Type* expected);
 	const Type* CheckMember(MemberExpr& member);

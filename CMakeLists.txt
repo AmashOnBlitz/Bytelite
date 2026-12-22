@@ -876,6 +876,31 @@ bytevite_build_run_test(br_generics_functions
     "5\nhello\n9\n2\n4\n3\n2\n1:x\ny:2\nint\ngeneric\ngeneric\n27\n6\n5\n7\n4\n(1, 2)\nGENERIC FUNCTION TESTS PASSED\n"
 )
 
+bytevite_build_run_test(br_strings_full
+    "src/tests/build_run/strings_full.byt" 0
+    "STRING TESTS PASSED\n"
+)
+
+bytevite_build_run_test(br_arrays_full
+    "src/tests/build_run/arrays_full.byt" 0
+    "[1, 2, 3]\n[x, y]\n[]\nARRAY TESTS PASSED\n"
+)
+
+bytevite_build_run_test(br_escapes
+    "src/tests/build_run/escapes.byt" 0
+    "ESCAPE TESTS PASSED\n"
+)
+
+bytevite_build_run_test(br_slice_error
+    "src/tests/build_run/slice_error.byt" 70
+    ""
+)
+
+bytevite_build_run_test(br_string_index_error
+    "src/tests/build_run/string_index_error.byt" 70
+    ""
+)
+
 function(bytevite_error_test name source expected)
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND}
@@ -886,6 +911,10 @@ function(bytevite_error_test name source expected)
     )
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "${BYTELET_TEST_ENV}")
 endfunction()
+
+bytevite_error_test(err_strings_arrays
+    "src/tests/errors/strings_arrays.byt"
+    "src/tests/errors/strings_arrays.expected")
 
 bytevite_error_test(err_native_errors
     "src/tests/errors/native_errors.byt"

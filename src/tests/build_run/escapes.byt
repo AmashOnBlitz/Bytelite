@@ -1,0 +1,26 @@
+fn check(ok: Bool, what: String) -> Void
+{
+    if (not ok) {
+        print("FAIL " + what);
+    }
+}
+
+fn main() -> Int
+{
+    check("\x41\x62" == "Ab", "hex");
+    check("\u{41}" == "A", "unicode 1");
+    check("\u{e9}".length() == 2, "unicode 2");
+    check("\u{20AC}".length() == 3, "unicode 3");
+    check("\u{1F600}".length() == 4, "unicode 4");
+    check("\'" == "'", "single quote");
+    check("\a\b\f\v".length() == 4, "control");
+    check("\x07" == "\a", "bell");
+    check("\x0C" == "\f", "form feed");
+    check("a\$b".length() == 3, "dollar");
+
+    var n = 1;
+    check("\x41${n}\x42" == "A1B", "interpolation");
+
+    print("ESCAPE TESTS PASSED");
+    return 0;
+}

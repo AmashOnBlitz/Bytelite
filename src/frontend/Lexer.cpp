@@ -1,4 +1,5 @@
 #include "Lexer.h"
+#include <cctype>
 #include <iostream>
 #include <unordered_map>
 
@@ -409,8 +410,46 @@ Token Lexer::ScanStringText(bool fromBrace)
 			Advance();
 			if (atEnd() || Current() == '\n' || Current() == '\r') break;
 			char e = Current();
+			if (e == 'x') {
+				Advance();
+				int digits = 0;
+				while (digits < 2 && std::isxdigit(static_cast<unsigned char>(Current()))) {
+					Advance();
+					digits++;
+				}
+				if (digits != 2)
+					mErrors.push_back({ escLine, escCol, "\\x needs exactly two hex digits, like \\x41" });
+				continue;
+			}
+			if (e == 'u') {
+				Advance();
+				unsigned long code = 0;
+				int digits = 0;
+				bool valid = Current() == '{';
+				if (valid) {
+					Advance();
+					while (std::isxdigit(static_cast<unsigned char>(Current()))) {
+						const char h = Current();
+						if (digits < 6) {
+							code = code * 16 + (std::isdigit(static_cast<unsigned char>(h))
+								? h - '0'
+								: std::tolower(static_cast<unsigned char>(h)) - 'a' + 10);
+						}
+						digits++;
+						Advance();
+					}
+					valid = Current() == '}' && digits >= 1 && digits <= 6;
+					if (Current() == '}') Advance();
+				}
+				if (!valid)
+					mErrors.push_back({ escLine, escCol, "\\u needs 1 to 6 hex digits in braces, like \\u{1F600}" });
+				else if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
+					mErrors.push_back({ escLine, escCol, "\\u{...} is not a valid Unicode code point" });
+				continue;
+			}
 			if (e != 'n' && e != 't' && e != 'r' && e != '0' &&
-				e != '\\' && e != '"' && e != '$') {
+				e != '\\' && e != '"' && e != '$' && e != '\'' &&
+				e != 'a' && e != 'b' && e != 'f' && e != 'v') {
 				mErrors.push_back({ escLine, escCol, "invalid escape sequence" });
 			}
 			Advance();

@@ -45,6 +45,39 @@ private:
 		const Type* elementType,
 		int line,
 		int column);
+	llvm::Value* RuntimeCall(
+		const std::string& name,
+		llvm::Type* result,
+		const std::vector<llvm::Value*>& args
+	);
+	llvm::Value* StringMethod(const CallExpr& call);
+	llvm::Value* EmitBuiltin(const CallExpr& call);
+	llvm::Value* SearchArray(const CallExpr& call);
+	llvm::Value* ValuesEqual(
+		llvm::Value* left,
+		llvm::Value* right,
+		const Type* type,
+		const FunctionSymbol* equals,
+		int line,
+		int column
+	);
+	llvm::Value* ValueText(
+		llvm::Value* value,
+		const Type* type,
+		const FunctionSymbol* converter,
+		int line,
+		int column
+	);
+	llvm::Value* ArrayText(
+		llvm::Value* array,
+		const Type* type,
+		const FunctionSymbol* converter,
+		int line,
+		int column
+	);
+	bool NeedsCopy(const Type* type) const;
+	llvm::Value* CopyValue(llvm::Value* value, const Type* type, int line, int column);
+	llvm::Function* CopyFunction(const Type* type, int line, int column);
 
 	llvm::Function* FunctionFor(const FunctionSymbol& symbol, int line, int column);
 	llvm::FunctionCallee RuntimeFunction(
@@ -155,5 +188,6 @@ private:
 	std::map<const Type*, llvm::StructType*> mStructs;
 	std::map<const Type*, std::vector<unsigned>> mStructFieldIndexMap;
 	std::vector<LoopTargets> mLoops;
+	std::map<const Type*, llvm::Function*> mCopies;
 };
 #endif // !CODEGEN_H

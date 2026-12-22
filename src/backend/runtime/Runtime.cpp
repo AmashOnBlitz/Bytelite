@@ -1,7 +1,35 @@
 #include "Runtime.h"
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+namespace {
+
+	std::string_view View(const BlString* text) {
+		return std::string_view(text->data, static_cast<std::size_t>(text->length));
+	}
+
+	std::string_view Trimmed(std::string_view view)
+	{
+		while (!view.empty() && std::isspace(static_cast<unsigned char>(view.front())))
+			view.remove_prefix(1);
+		while (!view.empty() && std::isspace(static_cast<unsigned char>(view.back())))
+			view.remove_suffix(1);
+		return view;
+	}
+
+	BlString* FromView(std::string_view view) {
+		return MakeString(std::string(view));
+	}
+
+}
 
 extern "C" {
 
@@ -137,6 +165,228 @@ extern "C" {
 	{
 		return a->length == b->length
 			&& std::memcmp(a->data, b->data, static_cast<std::size_t>(a->length)) == 0;
+	}
+
+	BlArray* bl_array_slice(const BlArray* array, long long start, long long end, long long elementSize)
+	{
+		if (start < 0 || end > array->length || start > end)
+			bl_panic("slice out of range", bl_line);
+
+		BlArray* result = bl_array_new(end - start, elementSize);
+		if (end > start) {
+			std::memcpy(result->data,
+				static_cast<const char*>(array->data) + static_cast<std::size_t>(start * elementSize),
+				static_cast<std::size_t>((end - start) * elementSize));
+		}
+		return result;
+	}
+
+	void bl_array_reverse(BlArray* array, long long elementSize)
+	{
+		char* base = static_cast<char*>(array->data);
+		long long left = 0;
+		long long right = array->length - 1;
+		while (left < right) {
+			char* a = base + static_cast<std::size_t>(left * elementSize);
+			char* b = base + static_cast<std::size_t>(right * elementSize);
+			std::swap_ranges(a, a + elementSize, b);
+			left++;
+			right--;
+		}
+	}
+
+	void bl_array_sort_int(BlArray* array)
+	{
+		if (array->length < 2)
+			return;
+
+		long long* first = static_cast<long long*>(array->data);
+		std::sort(first, first + array->length);
+	}
+
+	void bl_array_sort_float(BlArray* array)
+	{
+		if (array->length < 2)
+			return;
+
+		double* first = static_cast<double*>(array->data);
+		std::sort(first, first + array->length, [](double x, double y) {
+			if (std::isnan(x))
+				return false;
+			if (std::isnan(y))
+				return true;
+			return x < y;
+		});
+	}
+
+	void bl_array_sort_str(BlArray* array)
+	{
+		if (array->length < 2) return;
+
+		BlString** first = static_cast<BlString**>(array->data);
+		std::stable_sort(first, first + array->length, [](const BlString* a, const BlString* b) {
+			return bl_str_compare(a, b) < 0;
+		});
+	}
+
+	long long bl_str_compare(const BlString* a, const BlString* b)
+	{
+		const int order = View(a).compare(View(b));
+		if (order == 0)
+			return 0;
+		return order < 0 ? -1 : 1;
+	}
+
+	BlString* bl_str_at(const BlString* text, long long index)
+	{
+		if (index < 0 || index >= text->length)
+			bl_panic("string index out of range", bl_line);
+
+		return FromView(View(text).substr(static_cast<std::size_t>(index), 1));
+	}
+
+	BlString* bl_str_sub(const BlString* text, long long start, long long end)
+	{
+		if (start < 0 || end > text->length || start > end)
+			bl_panic("substring out of range", bl_line);
+
+		return FromView(View(text).substr(
+			static_cast<std::size_t>(start),
+			static_cast<std::size_t>(end - start)
+		));
+	}
+
+	long long bl_str_index_of(const BlString* text, const BlString* part)
+	{
+		const std::size_t at = View(text).find(View(part));
+		return at == std::string_view::npos ? -1 : static_cast<long long>(at);
+	}
+
+	bool bl_str_starts_with(const BlString* text, const BlString* part) {
+		return View(text).starts_with(View(part));
+	}
+
+	bool bl_str_ends_with(const BlString* text, const BlString* part) {
+		return View(text).ends_with(View(part));
+	}
+
+	BlString* bl_str_trim(const BlString* text)
+	{
+		return FromView(Trimmed(View(text)));
+	}
+
+	BlString* bl_str_upper(const BlString* text)
+	{
+		std::string out = ToStd(text);
+		for (char& c : out)
+			c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+		return MakeString(out);
+	}
+
+	BlString* bl_str_lower(const BlString* text)
+	{
+		std::string out = ToStd(text);
+		for (char& c : out)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return MakeString(out);
+	}
+
+	BlString* bl_str_replace(const BlString* text, const BlString* from, const BlString* to)
+	{
+		std::string out = ToStd(text);
+		const std::string oldPart = ToStd(from);
+		const std::string newPart = ToStd(to);
+
+		if (oldPart.empty())
+			return MakeString(out);
+
+		std::size_t at = out.find(oldPart);
+		while (at != std::string::npos) {
+			out.replace(at, oldPart.size(), newPart);
+			at = out.find(oldPart, at + newPart.size());
+		}
+		return MakeString(out);
+	}
+
+	BlArray* bl_str_split(const BlString* text, const BlString* separator)
+	{
+		BlArray* result = bl_array_new(0, sizeof(BlString*));
+		const std::string_view view = View(text);
+		const std::string_view sep = View(separator);
+
+		auto add = [&](std::string_view piece) {
+			BlString* item = FromView(piece);
+			bl_array_push(result, &item, sizeof(BlString*));
+		};
+
+		if (sep.empty()) {
+			for (std::size_t i = 0; i < view.size(); i++)
+				add(view.substr(i, 1));
+			return result;
+		}
+
+		std::size_t start = 0;
+		std::size_t at = view.find(sep);
+		while (at != std::string_view::npos) {
+			add(view.substr(start, at - start));
+			start = at + sep.size();
+			at = view.find(sep, start);
+		}
+		add(view.substr(start));
+		return result;
+	}
+
+	BlString* bl_str_join(const BlArray* parts, const BlString* separator)
+	{
+		BlString** items = static_cast<BlString**>(parts->data);
+		std::string out;
+		for (long long i = 0; i < parts->length; i++) {
+			if (i > 0) out += View(separator);
+			out += View(items[i]);
+		}
+		return MakeString(out);
+	}
+
+	bool bl_try_parse_int(const BlString* text, long long* out)
+	{
+		std::string_view view = Trimmed(View(text));
+		if (!view.empty() && view.front() == '+') {
+			view.remove_prefix(1);
+			if (!view.empty() && view.front() == '-')
+				return false;
+		}
+		if (view.empty())
+			return false;
+
+		long long value = 0;
+		const char* last = view.data() + view.size();
+		auto result = std::from_chars(view.data(), last, value);
+		if (result.ec != std::errc{} || result.ptr != last)
+			return false;
+
+		*out = value;
+		return true;
+	}
+
+	bool bl_try_parse_float(const BlString* text, double* out)
+	{
+		std::string_view view = Trimmed(View(text));
+		if (!view.empty() && view.front() == '+') {
+			view.remove_prefix(1);
+			if (!view.empty() && view.front() == '-')
+				return false;
+		}
+		if (view.empty())
+			return false;
+
+		double value = 0.0;
+		const char* last = view.data() + view.size();
+		auto result = std::from_chars(view.data(), last, value);
+		if (result.ec != std::errc{} || result.ptr != last || !std::isfinite(value))
+			return false;
+
+		*out = value;
+		return true;
 	}
 
 }

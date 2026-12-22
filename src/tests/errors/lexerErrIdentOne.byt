@@ -1,0 +1,7 @@
+import "lexerErrIdentTwo.byt";
+
+fn main() -> Int {
+    var name = ask("Hello, what is your name: ");
+    Greet(name);
+    return 0;
+}

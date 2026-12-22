@@ -1150,11 +1150,23 @@ void SemanticAnalyzer::CheckAssign(AssignStatement& assign)
 				  "cannot assign to 'length'; it is read-only (use resize(n) to change the size)");
 			return;
 		}
+		if (objType == mTypes.String() && member->fieldIndex == -2) {
+			Error(assign.line, assign.column, "cannot assign to 'length'; a String can't be changed");
+			return;
+		}
 		if (objType && objType->IsUserType()
 			&& member->fieldIndex >= 0
 			&& member->fieldIndex < static_cast<int>(objType->fields.size()))
 		{
 			mutablePlace = objType->fields[member->fieldIndex].isMutable;
+		}
+	}
+
+	if (auto* index = dynamic_cast<IndexExpr*>(assign.target.get())) {
+		if (index->object && index->object->type == mTypes.String()) {
+			Error(assign.line, assign.column,
+				  "a String can't be changed; build a new one with substring or replace");
+			return;
 		}
 	}
 
@@ -1471,21 +1483,34 @@ void SemanticAnalyzer::CheckFor(ForStatement& stmt)
 void SemanticAnalyzer::CheckForRange(ForRange& stmt)
 {
 	const Type* startType = CheckExpr(stmt.start);
-	const Type* endType = CheckExpr(stmt.end);
+	const Type* counterType = mTypes.Int();
 
-	if (!IsError(startType) && startType != mTypes.Int())
-		Error(stmt.start->line, stmt.start->column,
-			  "the start of a range must be Int, but this is " + startType->name);
-	if (!IsError(endType) && endType != mTypes.Int())
-		Error(stmt.end->line, stmt.end->column,
-			  "the end of a range must be Int, but this is " + endType->name);
+	if (stmt.end) {
+		const Type* endType = CheckExpr(stmt.end);
+
+		if (!IsError(startType) && startType != mTypes.Int())
+			Error(stmt.start->line, stmt.start->column,
+				  "the start of a range must be Int, but this is " + startType->name);
+		if (!IsError(endType) && endType != mTypes.Int())
+			Error(stmt.end->line, stmt.end->column,
+				  "the end of a range must be Int, but this is " + endType->name);
+	}
+	else if (startType->kind == TypeKind::Array) {
+		counterType = startType->element;
+	}
+	else {
+		counterType = mTypes.Error();
+		if (!IsError(startType))
+			Error(stmt.start->line, stmt.start->column,
+				  "'for ... in' needs an array or a range like 0..10, but this is " + startType->name);
+	}
 
 	auto outerAssigned = mAssigned;
 	bool outerReachable = mReachable;
 
 	PushScope();
 
-	Symbol counter{ SymbolKind::Variable, stmt.name, mTypes.Int(), true,
+	Symbol counter{ SymbolKind::Variable, stmt.name, counterType, true,
 					stmt.line, stmt.column, mNextSymbolId++ };
 	Current().Declare(counter);
 	stmt.symbolId = counter.id;
@@ -1954,6 +1979,7 @@ const Type* SemanticAnalyzer::BinaryResult(const std::string& op, const Type* le
 
 	if (op == "<" || op == "<=" || op == ">" || op == ">=") {
 		if (bothNumeric) return mTypes.Bool();
+		if (left == mTypes.String() && right == mTypes.String()) return mTypes.Bool();
 		return nullptr;
 	}
 	if (op == "==" || op == "!=") {
@@ -2122,6 +2148,8 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 
 		if (objType->kind == TypeKind::Array)
 			return CheckArrayMethod(call, objType->element, argTypes);
+		if (objType == mTypes.String())
+			return CheckStringMethod(call, argTypes, argsOk);
 
 		if (!objType->IsUserType()) {
 			Error(call.line, call.column,
@@ -2193,6 +2221,16 @@ const Type* SemanticAnalyzer::CallByName(
 			return CheckConstructor(call, asType, argsOk);
 	}
 
+	const bool isBuiltin = name == "tryParseInt" || name == "tryParseFloat" || name == "copy";
+	if (isBuiltin && (library.empty() || library == "prelude") && !mGenerics.contains(name)) {
+		std::vector<const FunctionSymbol*> own = VisibleFunctions(name, library);
+		if (own.empty() || ResolveCall(own, argTypes).status == ResolveStatus::NoMatch) {
+			const Type* result = CheckBuiltin(call, name, argTypes, argsOk, !own.empty());
+			if (result)
+				return result;
+		}
+	}
+
 	if (name == "print" && library.empty() && call.args.size() == 1) {
 		const Type* argType = call.args[0]->type;
 		if (argType && argType->kind == TypeKind::Nullable) {
@@ -2213,6 +2251,34 @@ const Type* SemanticAnalyzer::CallByName(
 				std::vector<const Type*> newArgTypes = { mTypes.String() };
 				return CallByName(call, name, library, newArgTypes, true);
 			}
+		}
+	}
+
+	if ((name == "print" || name == "write") && library.empty() && call.args.size() == 1
+		&& argsOk && !mGenerics.contains(name))
+	{
+		const Type* argType = argTypes[0];
+		const Type* plain = argType->kind == TypeKind::Nullable ? argType->GetUnderlying() : argType;
+
+		if (plain->kind == TypeKind::Array &&
+			ResolveCall(VisibleFunctions(name, library), argTypes).status == ResolveStatus::NoMatch)
+		{
+			const FunctionSymbol* converter = nullptr;
+			if (!TextConverter(argType, converter)) {
+				Error(call.line, call.column, "cannot " + name + " a value of type " + argType->name);
+				return mTypes.Error();
+			}
+
+			std::vector<std::string> parts = { "", "" };
+			std::vector<ExpressionPointer> pieces;
+			pieces.push_back(std::move(call.args[0]));
+
+			auto text = std::make_unique<InterpolatedExpr>(std::move(parts), std::move(pieces), call.line, call.column);
+			text->converters.assign(1, converter);
+			text->type = mTypes.String();
+			call.args[0] = std::move(text);
+
+			return CallByName(call, name, library, { mTypes.String() }, true);
 		}
 	}
 
@@ -2519,8 +2585,204 @@ const Type* SemanticAnalyzer::CheckArrayMethod(
 		}
 		return wantArr;
 	}
+	if (name == "contains" || name == "indexOf") {
+		if (!want(1)) return mTypes.Error();
+		if (IsError(argTypes[0])) return mTypes.Error();
+		if (!CanCompare(elementType, call.elementEquals)) {
+			Error(call.line, call.column,
+				  "'" + name + "' needs elements that can be compared, but this array holds " + elementType->name);
+			return mTypes.Error();
+		}
+		if (!Coerce(call.args[0], elementType)) {
+			Error(call.args[0]->line, call.args[0]->column,
+				  name + " needs a " + elementType->name + ", but got " + argTypes[0]->name);
+			return mTypes.Error();
+		}
+		return name == "contains" ? mTypes.Bool() : mTypes.Int();
+	}
+	if (name == "clone" || name == "reverse" || name == "clear") {
+		if (!want(0)) return mTypes.Error();
+		return mTypes.ArrayOf(elementType);
+	}
+	if (name == "isEmpty") {
+		if (!want(0)) return mTypes.Error();
+		return mTypes.Bool();
+	}
+	if (name == "sort") {
+		if (!want(0)) return mTypes.Error();
+		if (elementType != mTypes.Int() && elementType != mTypes.Float() && elementType != mTypes.String()) {
+			Error(call.line, call.column,
+				  "sort only works on Int[], Float[] and String[], but this holds " + elementType->name);
+			return mTypes.Error();
+		}
+		return mTypes.ArrayOf(elementType);
+	}
+	if (name == "slice") {
+		if (n != 1 && n != 2) {
+			Error(call.line, call.column,
+				  "array method 'slice' takes 1 or 2 argument(s), but got " + std::to_string(n));
+			return mTypes.Error();
+		}
+		for (std::size_t i = 0; i < n; i++) {
+			if (argTypes[i] != mTypes.Int()) {
+				Error(call.args[i]->line, call.args[i]->column,
+					  "slice needs an Int, but got " + argTypes[i]->name);
+				return mTypes.Error();
+			}
+		}
+		return mTypes.ArrayOf(elementType);
+	}
+	if (name == "join") {
+		if (!want(1)) return mTypes.Error();
+		if (elementType != mTypes.String()) {
+			Error(call.line, call.column,
+				  "join only works on String[], but this holds " + elementType->name);
+			return mTypes.Error();
+		}
+		if (argTypes[0] != mTypes.String()) {
+			Error(call.args[0]->line, call.args[0]->column,
+				  "join needs a String separator, but got " + argTypes[0]->name);
+			return mTypes.Error();
+		}
+		return mTypes.String();
+	}
 	Error(call.line, call.column, "arrays have no method '" + name + "'");
 	return mTypes.Error();
+}
+
+const Type* SemanticAnalyzer::CheckStringMethod(
+	CallExpr& call,
+	const std::vector<const Type*>& argTypes,
+	bool argsOk)
+{
+	auto* member = dynamic_cast<MemberExpr*>(call.callee.get());
+	call.stringMethod = member ? member->name : "";
+	const std::string& name = call.stringMethod;
+	const std::size_t n = argTypes.size();
+
+	const Type* text = mTypes.String();
+	const Type* number = mTypes.Int();
+
+	std::vector<const Type*> wanted;
+	const Type* result = nullptr;
+
+	if (name == "length")
+		result = number;
+	else if (name == "trim" || name == "toUpper" || name == "toLower")
+		result = text;
+	else if (name == "contains" || name == "startsWith" || name == "endsWith") {
+		wanted = { text };
+		result = mTypes.Bool();
+	}
+	else if (name == "indexOf") {
+		wanted = { text };
+		result = number;
+	}
+	else if (name == "substring") {
+		wanted = { number };
+		if (n == 2) wanted.push_back(number);
+		result = text;
+	}
+	else if (name == "split") {
+		wanted = { text };
+		result = mTypes.ArrayOf(text);
+	}
+	else if (name == "replace") {
+		wanted = { text, text };
+		result = text;
+	}
+	else {
+		Error(call.line, call.column, "String has no method '" + name + "'");
+		return mTypes.Error();
+	}
+
+	if (!argsOk) return mTypes.Error();
+
+	if (n != wanted.size()) {
+		Error(call.line, call.column,
+			  "String method '" + name + "' takes " + std::to_string(wanted.size())
+			  + " argument(s), but got " + std::to_string(n));
+		return mTypes.Error();
+	}
+
+	for (std::size_t i = 0; i < n; i++) {
+		if (argTypes[i] != wanted[i]) {
+			Error(call.args[i]->line, call.args[i]->column,
+				  name + " needs a " + wanted[i]->name + ", but got " + argTypes[i]->name);
+			return mTypes.Error();
+		}
+	}
+	return result;
+}
+
+const Type* SemanticAnalyzer::CheckBuiltin(
+	CallExpr& call,
+	const std::string& name,
+	const std::vector<const Type*>& argTypes,
+	bool argsOk,
+	bool hasOwn) {
+
+	if (!argsOk) return mTypes.Error();
+
+	const bool isCopy = name == "copy";
+	const bool fits = argTypes.size() == 1 && (isCopy
+		? argTypes[0]->kind == TypeKind::Array
+		: argTypes[0] == mTypes.String());
+
+	if (!fits) {
+		if (hasOwn)
+			return nullptr;
+
+		Error(call.line, call.column,
+			  "'" + name + "' takes one " + (isCopy ? std::string("array") : std::string("String"))
+			  + ", but got (" + TypeList(argTypes) + ")");
+		return mTypes.Error();
+	}
+
+	call.builtin = name;
+	if (isCopy)
+		return argTypes[0];
+
+	return mTypes.NullableOf(name == "tryParseInt" ? mTypes.Int() : mTypes.Float());
+}
+
+bool SemanticAnalyzer::CanCompare(const Type* type, const FunctionSymbol*& equals)
+{
+	equals = nullptr;
+	const Type* plain = type->kind == TypeKind::Nullable ? type->GetUnderlying() : type;
+
+	if (plain == mTypes.Int() || plain == mTypes.Float() ||
+		plain == mTypes.Bool() || plain == mTypes.String())
+		return true;
+
+	if (type->kind == TypeKind::Class || type->kind == TypeKind::Struct) {
+		const FunctionSymbol* found = FindOperator("operator==", { type, type });
+		if (found && found->returnType == mTypes.Bool())
+			equals = found;
+		return equals != nullptr || type->kind == TypeKind::Class;
+	}
+	return false;
+}
+
+bool SemanticAnalyzer::TextConverter(const Type* type, const FunctionSymbol*& converter)
+{
+	while (type->kind == TypeKind::Array || type->kind == TypeKind::Nullable)
+		type = type->element;
+
+	if (type == mTypes.Int() || type == mTypes.Float() ||
+		type == mTypes.Bool() || type == mTypes.String())
+		return true;
+
+	if (!type->IsUserType())
+		return false;
+
+	std::vector<const FunctionSymbol*> pool = VisibleFunctions("toString", "");
+	ResolveResult result = ResolveCall(pool, { type });
+	if (result.status != ResolveStatus::Found || result.function->returnType != mTypes.String())
+		return false;
+
+	converter = result.function;
+	return true;
 }
 
 const Type* SemanticAnalyzer::CheckIndex(IndexExpr& index)
@@ -2535,6 +2797,14 @@ const Type* SemanticAnalyzer::CheckIndex(IndexExpr& index)
 				  "an array index must be Int, but this is " + indexType->name);
 		}
 		return objectType->element;
+	}
+
+	if (objectType == mTypes.String()) {
+		if (indexType != mTypes.Int()) {
+			Error(index.index->line, index.index->column,
+				  "a String index must be Int, but this is " + indexType->name);
+		}
+		return mTypes.String();
 	}
 
 	if (objectType->IsUserType()) {
@@ -2669,6 +2939,16 @@ const Type* SemanticAnalyzer::CheckMember(MemberExpr& member)
 		return mTypes.Error();
 	}
 
+	if (objectType == mTypes.String()) {
+		if (member.name == "length") {
+			member.fieldIndex = -2;
+			return mTypes.Int();
+		}
+		Error(member.line, member.column,
+			  "String only has a 'length' property; '" + member.name + "' is not one");
+		return mTypes.Error();
+	}
+
 	if (objectType->IsUserType()) {
 		for (std::size_t i = 0; i < objectType->fields.size(); i++) {
 			const FieldInfo& field = objectType->fields[i];
@@ -2736,6 +3016,15 @@ const Type* SemanticAnalyzer::CheckInterpolated(InterpolatedExpr& interp)
 	for (std::size_t i = 0; i < interp.exprs.size(); i++) {
 		const Type* type = CheckExpr(interp.exprs[i]);
 		if (IsError(type)) continue;
+
+		const Type* plain = type->kind == TypeKind::Nullable ? type->GetUnderlying() : type;
+		if (plain->kind == TypeKind::Array) {
+			if (!TextConverter(type, interp.converters[i])) {
+				Error(interp.exprs[i]->line, interp.exprs[i]->column,
+					  "'" + type->name + "' can't go inside a string; its elements need a toString");
+			}
+			continue;
+		}
 
 		if (type == mTypes.Int() || type == mTypes.Float() ||
 			type == mTypes.Bool() || type == mTypes.String())
@@ -2933,6 +3222,10 @@ const Type* SemanticAnalyzer::CheckNullAwareMember(NullAwareMemberExpr& nam)
 	}
 
 	(void)actualObjectType->fields.size();
+	if (actualObjectType == mTypes.String() && nam.name == "length") {
+		nam.fieldIndex = -2;
+		return isNullableObject ? mTypes.NullableOf(mTypes.Int()) : mTypes.Int();
+	}
 	if (actualObjectType->kind == TypeKind::Array) {
 		if (nam.name == "length") {
 			nam.fieldIndex = -2;

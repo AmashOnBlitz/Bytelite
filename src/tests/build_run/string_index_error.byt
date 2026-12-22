@@ -1,0 +1,6 @@
+fn main() -> Int
+{
+    var s = "abc";
+    print(s[3]);
+    return 0;
+}
