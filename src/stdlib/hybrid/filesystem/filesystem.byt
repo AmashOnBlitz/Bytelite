@@ -1,0 +1,43 @@
+import cpp "filesystem.h";
+
+native fn fileExists(path: String) -> Bool;
+native fn isDirectory(path: String) -> Bool;
+native fn fileSize(path: String) -> Int;
+native fn readFile(path: String) -> String;
+native fn writeFile(path: String, text: String) -> Bool;
+native fn appendFile(path: String, text: String) -> Bool;
+native fn removeFile(path: String) -> Bool;
+native fn makeDirectory(path: String) -> Bool;
+native fn currentDirectory() -> String;
+
+fn readOrDefault(path: String, fallback: String) -> String
+{
+	if (fileExists(path)) {
+		return readFile(path);
+	}
+	return fallback;
+}
+
+fn writeIfMissing(path: String, text: String) -> Bool
+{
+	if (fileExists(path)) {
+		return false;
+	}
+	return writeFile(path, text);
+}
+
+fn ensureDirectory(path: String) -> Bool
+{
+	if (isDirectory(path)) {
+		return true;
+	}
+	return makeDirectory(path);
+}
+
+fn copyFile(src: String, dst: String) -> Bool
+{
+	if (not fileExists(src)) {
+		return false;
+	}
+	return writeFile(dst, readFile(src));
+}

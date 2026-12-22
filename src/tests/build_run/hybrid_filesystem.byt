@@ -1,0 +1,29 @@
+import "filesystem";
+
+fn main() -> Int
+{
+	var path = "hybrid_fs_test.txt";
+	var copy = "hybrid_fs_copy.txt";
+	var folder = "hybrid_fs_dir";
+
+	removeFile(path);
+	removeFile(copy);
+	print(fileExists(path));
+	print(writeIfMissing(path, "hello"));
+	print(writeIfMissing(path, "again"));
+	print(readOrDefault(path, "none"));
+	appendFile(path, " world");
+	print(readFile(path));
+	print(fileSize(path));
+	print(copyFile(path, copy));
+	print(readFile(copy));
+	print(readOrDefault("hybrid_fs_missing.txt", "none"));
+	print(ensureDirectory(folder));
+	print(isDirectory(folder));
+
+	removeFile(path);
+	removeFile(copy);
+	removeFile(folder);
+	print(fileExists(path));
+	return 0;
+}

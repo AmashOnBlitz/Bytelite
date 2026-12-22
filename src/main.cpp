@@ -168,6 +168,20 @@ namespace {
 		return "";
 	}
 
+	std::string ResolveHybridPath(const std::string& name)
+	{
+		std::string installDir = GetInstallDir();
+		if (installDir.empty() || name.empty())
+			return "";
+		if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos)
+			return "";
+
+		std::filesystem::path file = std::filesystem::path(installDir) / "stdlib" / name / (name + ".byt");
+		if (std::filesystem::exists(file))
+			return std::filesystem::weakly_canonical(file).string();
+		return "";
+	}
+
 	std::string ResolveStdLibPath(const std::string& importPath)
 	{
 		std::string installDir = GetInstallDir();
@@ -183,7 +197,7 @@ namespace {
 			if (std::filesystem::exists(candidate))
 				return std::filesystem::weakly_canonical(candidate).string();
 		}
-		return "";
+		return ResolveHybridPath(importPath);
 	}
 
 	bool ParseFile(
@@ -208,22 +222,45 @@ namespace {
 		return !diags.HasErrors();
 	}
 
+	void RejectMain(
+		const std::vector<StatementPointer>& statements,
+		const std::string& filePath,
+		const std::string& entryPath,
+		DiagnosticList& diags)
+	{
+		std::string entryName = std::filesystem::path(entryPath).filename().string();
+		for (const auto& stmt : statements) {
+			auto* fn = dynamic_cast<const FunctionStatement*>(stmt.get());
+			if (!fn || fn->name != "main")
+				continue;
+			diags.Add(Stage::Semantic, filePath, fn->line, fn->column,
+					  "'main' is not allowed in an imported file; only the file passed to the compiler ('"
+					  + entryName + "') can have main. Remove it from this file or give it another name");
+		}
+	}
+
 	void LoadModule(
 		const std::string& filePath,
 		const std::string& source,
 		NativeRegistry& natives,
 		DiagnosticList& diags,
 		std::vector<StatementPointer>& program,
-		std::set<std::string>& loaded)
+		std::set<std::string>& loaded,
+		bool isEntry,
+		const std::string& entryPath)
 	{
 		std::string canonical = std::filesystem::weakly_canonical(filePath).string();
 		if (loaded.count(canonical))
 			return;
 		loaded.insert(canonical);
+		diags.AddSource(filePath, source);
 
 		std::vector<StatementPointer> own;
 		if (!ParseFile(filePath, source, diags, own))
 			return;
+
+		if (!isEntry)
+			RejectMain(own, filePath, entryPath, diags);
 
 		std::string baseDir = std::filesystem::path(canonical).parent_path().string();
 
@@ -251,6 +288,9 @@ namespace {
 			}
 
 			if (IsNativeLibrary(natives, imp->path)) {
+				if (!ResolveHybridPath(imp->path).empty())
+					diags.AddWarning(Stage::Semantic, filePath, imp->line, imp->column,
+									 "'" + imp->path + "' is also a built-in library, so the hybrid library with that name is ignored; rename its folder");
 				entry.push_back(std::move(stmt));
 				continue;
 			}
@@ -288,7 +328,7 @@ namespace {
 				continue;
 			}
 
-			LoadModule(resolved, moduleSource, natives, diags, program, loaded);
+			LoadModule(resolved, moduleSource, natives, diags, program, loaded, false, entryPath);
 
 			imp->isUserModule = true;
 			imp->path = std::filesystem::path(resolved).stem().string();
@@ -484,7 +524,7 @@ bool RunFrontend(
 	RegisterStdLib(natives, types);
 
 	std::set<std::string> loaded;
-	LoadModule(path, source, natives, diags, program, loaded);
+	LoadModule(path, source, natives, diags, program, loaded, true, path);
 	if (diags.HasErrors())
 		return false;
 

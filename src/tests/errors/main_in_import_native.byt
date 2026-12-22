@@ -1,0 +1,6 @@
+import "lib/main_in_import_native_lib.byt";
+
+fn main() -> Int
+{
+	return 0;
+}

@@ -1,0 +1,7 @@
+import "lib/main_in_import_lib.byt";
+
+fn main() -> Int
+{
+	print(helper());
+	return 0;
+}

@@ -622,7 +622,17 @@ install(FILES
 
 install(DIRECTORY src/stdlib/
     DESTINATION share/bytevite/stdlib
-    FILES_MATCHING PATTERN "*.byt")
+    FILES_MATCHING
+    PATTERN "hybrid" EXCLUDE
+    PATTERN "*.byt")
+
+install(DIRECTORY src/stdlib/hybrid/
+    DESTINATION share/bytevite/stdlib
+    FILES_MATCHING
+    PATTERN "*.byt"
+    PATTERN "*.h"
+    PATTERN "*.hpp"
+    PATTERN "*.inl")
 
 # stdlib/<library>.byt (native fn declarations) are generated from the NativeRegistry,
 # part of the build and of the install: nothing to run by hand
@@ -657,6 +667,49 @@ export(TARGETS ${BYTELET_CLI_NAME} bytevite_runtime
 add_custom_target(bytevite_native_headers ALL DEPENDS ${BYTELET_HEADER_STAMPS})
 add_dependencies(${BYTELET_CLI_NAME} bytevite_native_headers)
 add_dependencies(bytevite_runtime bytevite_native_headers)
+
+set(BYTELET_HYBRID_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/hybrid")
+set(BYTELET_HYBRID_BUILD_DIR "${BYTELET_BUILD_TREE_ROOT}/share/bytevite/stdlib")
+
+file(GLOB BYTELET_HYBRID_ENTRIES LIST_DIRECTORIES true CONFIGURE_DEPENDS
+    RELATIVE "${BYTELET_HYBRID_SRC_DIR}"
+    "${BYTELET_HYBRID_SRC_DIR}/*")
+
+set(BYTELET_HYBRID_NAMES "")
+set(BYTELET_HYBRID_OUTPUTS "")
+foreach(hybName ${BYTELET_HYBRID_ENTRIES})
+    if(NOT IS_DIRECTORY "${BYTELET_HYBRID_SRC_DIR}/${hybName}")
+        continue()
+    endif()
+    if(NOT EXISTS "${BYTELET_HYBRID_SRC_DIR}/${hybName}/${hybName}.byt")
+        message(WARNING "hybrid library '${hybName}' has no ${hybName}.byt, skipped")
+        continue()
+    endif()
+    list(APPEND BYTELET_HYBRID_NAMES "${hybName}")
+
+    file(GLOB_RECURSE hybFiles CONFIGURE_DEPENDS
+        RELATIVE "${BYTELET_HYBRID_SRC_DIR}"
+        "${BYTELET_HYBRID_SRC_DIR}/${hybName}/*")
+    foreach(hybRel ${hybFiles})
+        set(hybFrom "${BYTELET_HYBRID_SRC_DIR}/${hybRel}")
+        set(hybTo "${BYTELET_HYBRID_BUILD_DIR}/${hybRel}")
+        get_filename_component(hybToDir "${hybTo}" DIRECTORY)
+        add_custom_command(
+            OUTPUT "${hybTo}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${hybToDir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${hybFrom}" "${hybTo}"
+            DEPENDS "${hybFrom}"
+            COMMENT "Hybrid library ${hybRel}"
+            VERBATIM)
+        list(APPEND BYTELET_HYBRID_OUTPUTS "${hybTo}")
+    endforeach()
+endforeach()
+
+if(BYTELET_HYBRID_OUTPUTS)
+    add_custom_target(bytevite_hybrid_libs ALL DEPENDS ${BYTELET_HYBRID_OUTPUTS})
+    add_dependencies(${BYTELET_CLI_NAME} bytevite_hybrid_libs)
+endif()
+message(STATUS "Hybrid libraries: ${BYTELET_HYBRID_NAMES}")
 
 enable_testing()
 
@@ -849,6 +902,8 @@ bytevite_error_test(err_native_no_import
 bytevite_error_test(err_native_parse
     "src/tests/errors/native_parse.byt"
     "src/tests/errors/native_parse.expected")
+
+include(cmake/HybridTests.cmake OPTIONAL)
 
 # the stdlib .byt files come with the build, no separate step
 add_test(NAME stdlib_files_generated

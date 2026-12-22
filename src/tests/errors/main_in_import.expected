@@ -1,0 +1,1 @@
+6:1 'main' is not allowed in an imported file; only the file passed to the compiler ('main_in_import.byt') can have main. Remove it from this file or give it another name

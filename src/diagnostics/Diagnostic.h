@@ -1,5 +1,6 @@
 #ifndef DIAGNOSTIC_H
 #define DIAGNOSTIC_H
+#include <map>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -39,6 +40,10 @@ public:
 		int column,
 		const std::string& message
 	);
+	void AddSource(
+		const std::string& file,
+		const std::string& text
+	);
 	bool HasErrors() const {
 		for (const Diagnostic& item : mItems) {
 			if (!item.isWarning)
@@ -59,6 +64,7 @@ public:
 
 private:
 	std::vector<Diagnostic> mItems;
+	std::map<std::string, std::string> mSources;
 };
 
 #endif // !DIAGNOSTIC_H

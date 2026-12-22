@@ -30,6 +30,11 @@ void DiagnosticList::AddWarning(Stage stage, const std::string& file, int line, 
 	mItems.push_back({ stage, file, line, column, message, true });
 }
 
+void DiagnosticList::AddSource(const std::string& file, const std::string& text)
+{
+	mSources[file] = text;
+}
+
 static std::string GetSourceLine(const std::string& source, int lineNumber)
 {
 	std::size_t start = 0;
@@ -52,7 +57,8 @@ void DiagnosticList::Print(std::ostream& out, const std::string& source) const
 		out << d.file << ":" << d.line << ":" << d.column
 			<< (d.isWarning ? ": warning [" : ": error [") << StageName(d.stage) << "]: " << d.message << "\n";
 
-		std::string text = GetSourceLine(source, d.line);
+		auto found = mSources.find(d.file);
+		std::string text = GetSourceLine(found != mSources.end() ? found->second : source, d.line);
 		if (text.empty()) continue;
 
 		out << "  " << text << "\n  ";
