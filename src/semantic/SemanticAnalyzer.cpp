@@ -1,5 +1,6 @@
 ﻿#include "SemanticAnalyzer.h"
 #include <algorithm>
+#include <filesystem>
 #include <cctype>
 
 namespace {
@@ -92,7 +93,7 @@ SemanticAnalyzer::SemanticAnalyzer(
 	FunctionTable& functions,
 	DiagnosticList& diags,
 	const std::string& file)
-	: mTypes(types), mNatives(natives), mFunctions(functions), mDiags(diags), mFile(file)
+	: mTypes(types), mNatives(natives), mFunctions(functions), mDiags(diags), mFile(file), mEntryFile(file)
 {
 	for (const NativeFunction& native : mNatives.Functions()) {
 		FunctionSymbol symbol;
@@ -116,6 +117,49 @@ void SemanticAnalyzer::Error(int line, int column, const std::string& message)
 void SemanticAnalyzer::Warning(int line, int column, const std::string& message)
 {
 	mDiags.AddWarning(Stage::Semantic, mFile, line, column, message + mInstanceNote);
+}
+
+void SemanticAnalyzer::EnterFile(const Statement& stmt)
+{
+	mFile = stmt.file.empty() ? mEntryFile : stmt.file;
+}
+
+std::string SemanticAnalyzer::FrozenArray(const Expression* value) {
+	while (value) {
+		const Type* type = value->type;
+		if (type && type->kind == TypeKind::Nullable)
+			type = type->GetUnderlying();
+		if (type && type->kind == TypeKind::Class) return "";
+
+		if (auto* ident = dynamic_cast<const IdentExpr*>(value)) {
+			const Symbol* symbol = Current().Lookup(ident->name);
+			if (symbol && !symbol->isMutable)
+				return ident->name;
+			return "";
+		}
+
+		if (auto* member = dynamic_cast<const MemberExpr*>(value)) {
+			const Type* owner = member->object ? member->object->type : nullptr;
+			if (owner && owner->kind == TypeKind::Nullable) owner = owner->GetUnderlying();
+
+			if (type && type->kind == TypeKind::Array
+				&& owner && owner->IsUserType()
+				&& member->fieldIndex >= 0
+				&& member->fieldIndex < static_cast<int>(owner->fields.size())
+				&& !owner->fields[member->fieldIndex].isMutable)
+			{
+				return member->name;
+			}
+			value = member->object.get();
+		}
+		else if (auto* index = dynamic_cast<const IndexExpr*>(value)) {
+			value = index->object.get();
+		}
+		else if (auto* cast = dynamic_cast<const CastExpr*>(value))
+			value = cast->expr.get();
+		else break;
+	}
+	return "";
 }
 
 std::string SemanticAnalyzer::TypeList(const std::vector<const Type*>& types) const
@@ -185,6 +229,8 @@ void SemanticAnalyzer::Analyze(std::vector<StatementPointer>& program)
 
 	CheckBodies(program);
 
+	this->mFile = mEntryFile;
+
 	bool hasMain = false;
 	for (const FunctionSymbol* fn : mFunctions.FindByName("main")) {
 		if (fn->library.empty()) { hasMain = true; break; }
@@ -198,6 +244,7 @@ void SemanticAnalyzer::DeclareImports(std::vector<StatementPointer>& program)
 	for (auto& statement : program) {
 		auto* imp = dynamic_cast<ImportStatement*>(statement.get());
 		if (!imp) continue;
+		EnterFile(*imp);
 
 		if (imp->isCpp) {
 			mCppHeaders.push_back(imp->isSystemHeader ? "<" + imp->path + ">" : "\"" + imp->path + "\"");
@@ -223,6 +270,7 @@ void SemanticAnalyzer::DeclareTypes(std::vector<StatementPointer>& program)
 	for (auto& statement : program) {
 		auto* decl = dynamic_cast<TypeDeclStatement*>(statement.get());
 		if (!decl) continue;
+		EnterFile(*decl);
 
 		const Type* type = mTypes.DeclareUser(decl->name, decl->isClass);
 		if (!type) {
@@ -238,6 +286,7 @@ void SemanticAnalyzer::DeclareFields()
 	for (auto& entry : mDeclaredTypes) {
 		TypeDeclStatement* decl = entry.first;
 		const Type* type = entry.second;
+		EnterFile(*decl);
 
 		std::set<std::string> seen;
 		for (Field& field : decl->fields) {
@@ -256,6 +305,7 @@ void SemanticAnalyzer::DeclareFields()
 	for (auto& entry : mDeclaredTypes) {
 		const Type* type = entry.second;
 		if (type->kind != TypeKind::Struct) continue;
+		EnterFile(*entry.first);
 
 		for (const FieldInfo& field : type->fields) {
 			if (ContainsByValue(field.type, type)) {
@@ -270,6 +320,7 @@ void SemanticAnalyzer::DeclareFields()
 	for (auto& entry : mDeclaredTypes) {
 		TypeDeclStatement* decl = entry.first;
 		const Type* type = entry.second;
+		EnterFile(*decl);
 
 		for (Field& field : decl->fields) {
 			if (!field.init) continue;
@@ -311,10 +362,13 @@ void SemanticAnalyzer::DeclareFunctions(std::vector<StatementPointer>& program)
 {
 	for (auto& statement : program) {
 		auto* function = dynamic_cast<FunctionStatement*>(statement.get());
-		if (function) DeclareFunction(*function);
+		if (!function) continue;
+		EnterFile(*function);
+		DeclareFunction(*function);
 	}
 
 	for (auto& entry : mDeclaredTypes) {
+		EnterFile(*entry.first);
 		for (auto& method : entry.first->methods) {
 			auto* function = dynamic_cast<FunctionStatement*>(method.get());
 			if (function) DeclareMethod(*function, entry.second);
@@ -327,6 +381,7 @@ void SemanticAnalyzer::CheckClassInit()
 	for (auto& entry : mDeclaredTypes) {
 		const Type* type = entry.second;
 		if (type->kind != TypeKind::Class) continue;
+		EnterFile(*entry.first);
 
 		bool hasInit = false;
 		for (const FunctionSymbol* fn : mFunctions.FindByName("init")) {
@@ -788,7 +843,9 @@ const FunctionSymbol* SemanticAnalyzer::Realize(GenericCandidate& candidate, int
 		std::move(cloned),
 		line,
 		column,
-		DescribeBindings(candidate.generic->typeParams, candidate.bindings)
+		DescribeBindings(candidate.generic->typeParams, candidate.bindings),
+		candidate.generic->file,
+		mFile
 					   });
 	return added;
 }
@@ -827,8 +884,13 @@ void SemanticAnalyzer::DrainInstances(std::vector<StatementPointer>& program)
 
 		for (PendingInstance& pending : batch) {
 			auto* function = static_cast<FunctionStatement*>(pending.function.get());
+			function->file = pending.file;
+			EnterFile(*function);
+			std::string from = "";
+			if (!pending.callerFile.empty() && pending.callerFile != mFile)
+				from = " of " + std::filesystem::path(pending.callerFile).filename().string();
 			mInstanceNote = " (in '" + function->name + "' with " + pending.where
-				+ ", called on line " + std::to_string(pending.line) + ")";
+				+ ", called on line " + std::to_string(pending.line) + from + ")";
 			CheckFunctionBody(*function);
 			mInstanceNote.clear();
 			program.push_back(std::move(pending.function));
@@ -953,6 +1015,7 @@ void SemanticAnalyzer::DeclareGlobals(std::vector<StatementPointer>& program)
 		auto* decl = dynamic_cast<VarDeclStatement*>(statement.get());
 		if (!decl) continue;
 
+		EnterFile(*decl);
 		CheckVarDecl(*decl, SymbolKind::Global);
 	}
 }
@@ -960,6 +1023,7 @@ void SemanticAnalyzer::DeclareGlobals(std::vector<StatementPointer>& program)
 void SemanticAnalyzer::CheckBodies(std::vector<StatementPointer>& program)
 {
 	for (auto& statement : program) {
+		EnterFile(*statement);
 		auto* function = dynamic_cast<FunctionStatement*>(statement.get());
 		if (function) {
 			if (!function->typeParams.empty()) continue;
@@ -1194,6 +1258,20 @@ void SemanticAnalyzer::CheckAssign(AssignStatement& assign)
 			if (assign.value) CheckExpr(assign.value);
 			return;
 		}
+	}
+
+	const Expression* holder = nullptr;
+	if (auto* index = dynamic_cast<IndexExpr*>(assign.target.get()))
+		holder = index->object.get();
+	else if (auto* member = dynamic_cast<MemberExpr*>(assign.target.get()))
+		holder = member->object.get();
+
+	std::string frozen = FrozenArray(holder);
+	if (!frozen.empty()) {
+		Error(assign.line, assign.column,
+			  "cannot change the array '" + frozen + "'; it was declared with 'let'");
+		if (assign.value) CheckExpr(assign.value);
+		return;
 	}
 
 	if (assign.op == "++" || assign.op == "--") {
@@ -2146,8 +2224,21 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 		const Type* objType = CheckExpr(member->object);
 		if (IsError(objType)) return mTypes.Error();
 
-		if (objType->kind == TypeKind::Array)
+		if (objType->kind == TypeKind::Array) {
+			const std::set<std::string> changers = {
+				"push", "pop", "insert", "remove",
+				"resize", "reverse", "sort", "clear" };
+
+			if (changers.contains(member->name)) {
+				const std::string name = FrozenArray(member->object.get());
+				if (!name.empty()) {
+					Error(call.line, call.column,
+						  "'" + member->name + "' would change the array '" + name + "', but it was declared with 'let'");
+					return mTypes.Error();
+				}
+			}
 			return CheckArrayMethod(call, objType->element, argTypes);
+		}
 		if (objType == mTypes.String())
 			return CheckStringMethod(call, argTypes, argsOk);
 
@@ -2726,8 +2817,8 @@ const Type* SemanticAnalyzer::CheckBuiltin(
 
 	const bool isCopy = name == "copy";
 	const bool fits = argTypes.size() == 1 && (isCopy
-		? argTypes[0]->kind == TypeKind::Array
-		: argTypes[0] == mTypes.String());
+											   ? argTypes[0]->kind == TypeKind::Array
+											   : argTypes[0] == mTypes.String());
 
 	if (!fits) {
 		if (hasOwn)

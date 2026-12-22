@@ -335,8 +335,10 @@ namespace {
 			entry.push_back(std::move(stmt));
 		}
 
-		for (auto& stmt : entry)
+		for (auto& stmt : entry) {
+			stmt->file = filePath;
 			program.push_back(std::move(stmt));
+		}
 	}
 }
 

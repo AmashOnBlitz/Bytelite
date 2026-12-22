@@ -1,0 +1,7 @@
+import "lib/module_semantic_lib.byt";
+
+fn main() -> Int
+{
+    print(helper());
+    return 0;
+}

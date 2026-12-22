@@ -24,6 +24,8 @@ struct PendingInstance {
 	int line = 0;
 	int column = 0;
 	std::string where;
+	std::string file;
+	std::string callerFile;
 };
 
 struct TypeOperand {
@@ -46,6 +48,8 @@ public:
 private:
 	void Error(int line, int column, const std::string& message);
 	void Warning(int line, int column, const std::string& message);
+	void EnterFile(const Statement& stmt);
+	std::string FrozenArray(const Expression* value);
 	bool IsBorderType(const Type* type) const;
 	std::string JoinCppHeaders() const;
 	bool IsError(const Type* type) const {
@@ -218,6 +222,7 @@ private:
 	FunctionTable& mFunctions;
 	DiagnosticList& mDiags;
 	std::string mFile;
+	std::string mEntryFile;
 	std::set<std::string> mImported;
 	std::vector<std::unique_ptr<Scope>> mScopes;
 	std::vector<std::pair<TypeDeclStatement*, const Type*>> mDeclaredTypes;

@@ -907,6 +907,7 @@ function(bytevite_error_test name source expected)
             -DCLI=$<TARGET_FILE:${BYTELET_CLI_NAME}>
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${source}
             -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/${expected}
+            -DNAMED=${ARGN}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunByteviteErrorTest.cmake
     )
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "${BYTELET_TEST_ENV}")
@@ -931,6 +932,20 @@ bytevite_error_test(err_native_no_import
 bytevite_error_test(err_native_parse
     "src/tests/errors/native_parse.byt"
     "src/tests/errors/native_parse.expected")
+
+bytevite_error_test(err_let_arrays
+    "src/tests/errors/let_arrays.byt"
+    "src/tests/errors/let_arrays.expected")
+
+bytevite_error_test(err_module_semantic
+    "src/tests/errors/module_semantic.byt"
+    "src/tests/errors/module_semantic.expected"
+    "module_semantic_lib.byt")
+
+bytevite_build_run_test(br_let_arrays
+    "src/tests/build_run/let_arrays.byt" 0
+    "2\n3\n1\ntrue\n"
+)
 
 include(cmake/HybridTests.cmake OPTIONAL)
 

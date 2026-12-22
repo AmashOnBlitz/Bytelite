@@ -1,0 +1,1 @@
+4:5 'push' would change the array 'a', but it was declared with 'let'

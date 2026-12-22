@@ -385,6 +385,7 @@ class Statement {
 public:
 	int line;
 	int column;
+	std::string file;
 	Statement(int l, int c) : line(l), column(c) {}
 	virtual ~Statement() = default;
 	virtual std::string ToString() const = 0;

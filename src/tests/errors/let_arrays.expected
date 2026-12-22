@@ -1,0 +1,5 @@
+4:10 cannot change the array 'a'; it was declared with 'let'
+5:10 cannot change the array 'a'; it was declared with 'let'
+6:9 cannot change the array 'a'; it was declared with 'let'
+7:5 'push' would change the array 'a', but it was declared with 'let'
+8:5 'sort' would change the array 'a', but it was declared with 'let'

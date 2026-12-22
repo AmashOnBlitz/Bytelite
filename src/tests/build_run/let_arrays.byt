@@ -1,0 +1,12 @@
+fn main() -> Int
+{
+    let a = [1, 2];
+    var b = a.clone();
+    b.push(3);
+    b[0] = 7;
+    print(a.length());
+    print(b.length());
+    print(a[0]);
+    print(a.contains(2));
+    return 0;
+}

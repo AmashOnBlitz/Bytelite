@@ -1,0 +1,6 @@
+fn helper() -> Int
+{
+    let a = [1];
+    a.push(2);
+    return a[0];
+}
