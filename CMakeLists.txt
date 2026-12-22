@@ -501,6 +501,7 @@ add_executable(${BYTELET_CLI_NAME}
     src/sandbox/NT_Graphic/Common/Types/RoundedRect.h
     src/sandbox/NT_Graphic/Common/Types/Circle.h
     src/sandbox/NT_Graphic/Common/geometryAlgorithms/Algos.h
+    src/stdlib/hybrid/filesystem/filesystem.h
 )
 
 # ============================================================
