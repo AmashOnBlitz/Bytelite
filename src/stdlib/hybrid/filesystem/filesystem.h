@@ -12,6 +12,21 @@
 #include <unordered_map>
 #include <utility>
 #include <mutex>
+#include <cstdio>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#else
+#include <cerrno>
+#include <ctime>
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 
 //#define STR_BYTEVITE_INTERNAL_ERR "_$%@_Bytevite_Faced_Error_*&^#_"
 typedef std::string NT_PATH;
@@ -33,7 +48,9 @@ typedef enum class _FILESTATUS : std::uint8_t {
 	NOT_A_FILE,
 	NOT_A_DIRECTORY,
 	IO_ERROR,
-	UNKNOWN_ERROR
+	UNKNOWN_ERROR,
+	IN_PROGRESS,
+	NOT_SUPPORTED
 } FILESTATUS, * PFILESTATUS;
 
 typedef enum _FileProcessingTask {
@@ -44,7 +61,14 @@ typedef enum _FileProcessingTask {
 	Remove,
 	CheckFileExistence,
 	CheckFileRegularFile,
-	FileSize
+	FileSize,
+	LastModified,
+	CreationTimestamp,
+	Permissions,
+	CheckReadOnly,
+	CheckSymobilcLink,
+	SetPermissions,
+	FileType
 } FileProcessingTask, FPT, * PFileProcessingTask, * PFPT;
 
 
@@ -72,8 +96,93 @@ struct MoveOrCopyOptions {
 	bool copy = false;
 };
 
-inline fs::path ToPath(const std::string& utf8) 
-	// an embedded null would silently cut the path short
+typedef struct _FilePermissions {
+	bool ownerRead = false;
+	bool ownerWrite = false;
+	bool ownerExec = false;
+	bool groupRead = false;
+	bool groupWrite = false;
+	bool groupExec = false;
+	bool othersRead = false;
+	bool othersWrite = false;
+	bool othersExec = false;
+} FilePermissions, * PFilePermissions;
+
+struct PermissionOptions {
+	FilePermissions permissions;
+};
+
+typedef struct _FileTimestamp {
+	int ms = 0;
+	int ss = 0;
+	int min = 0;
+	int hh = 0;
+	int dd = 0;
+	int mm = 0;
+	int yyyy = 0;
+
+	std::string ToString() const {
+		char buffer[96];
+		std::snprintf(
+			buffer,
+			sizeof(buffer),
+			"%03d/%02d/%02d/%02d/%02d/%02d/%04d",
+			ms, ss, min, hh, dd, mm, yyyy
+		);
+		return buffer;
+	}
+} FileTimestamp, * PFileTimestamp;
+
+inline FilePermissions ToFilePermissions(const fs::perms perms) {
+	FilePermissions permissions;
+
+	permissions.ownerRead = (perms & fs::perms::owner_read) != fs::perms::none;
+	permissions.ownerWrite = (perms & fs::perms::owner_write) != fs::perms::none;
+	permissions.ownerExec = (perms & fs::perms::owner_exec) != fs::perms::none;
+	permissions.groupRead = (perms & fs::perms::group_read) != fs::perms::none;
+	permissions.groupWrite = (perms & fs::perms::group_write) != fs::perms::none;
+	permissions.groupExec = (perms & fs::perms::group_exec) != fs::perms::none;
+	permissions.othersRead = (perms & fs::perms::others_read) != fs::perms::none;
+	permissions.othersWrite = (perms & fs::perms::others_write) != fs::perms::none;
+	permissions.othersExec = (perms & fs::perms::others_exec) != fs::perms::none;
+
+	return permissions;
+}
+
+inline fs::perms ToPerms(const FilePermissions& permissions) {
+	fs::perms perms = fs::perms::none;
+
+	if (permissions.ownerRead)
+		perms |= fs::perms::owner_read;
+
+	if (permissions.ownerWrite)
+		perms |= fs::perms::owner_write;
+
+	if (permissions.ownerExec)
+		perms |= fs::perms::owner_exec;
+
+	if (permissions.groupRead)
+		perms |= fs::perms::group_read;
+
+	if (permissions.groupWrite)
+		perms |= fs::perms::group_write;
+
+	if (permissions.groupExec)
+		perms |= fs::perms::group_exec;
+
+	if (permissions.othersRead)
+		perms |= fs::perms::others_read;
+
+	if (permissions.othersWrite)
+		perms |= fs::perms::others_write;
+
+	if (permissions.othersExec)
+		perms |= fs::perms::others_exec;
+
+	return perms;
+}
+
+inline fs::path ToPath(const std::string& utf8) {
 	if (utf8.find('\0') != std::string::npos)
 		return {};
 	try {
@@ -101,6 +210,7 @@ inline std::vector<FPRVectorType> fileProcessingRequests{};
 inline FPRVectorID FPRequestID = 10;
 
 inline std::recursive_mutex fileProcessingMutex;
+inline std::mutex fileMoveMutex;
 
 inline FPRVectorID FetchFreshFPRVectorID() {
 	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
@@ -120,7 +230,6 @@ inline FPRVectorID AddFileProcessingRequest(
 {
 	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
 	const FPRVectorID ID = FetchFreshFPRVectorID();
-	// braces work in both C++17 and C++20
 	fileProcessingRequests.push_back(
 		{ ID, FILESTATUS::PENDING, task, path, data, std::move(metaData) }
 	);
@@ -128,7 +237,6 @@ inline FPRVectorID AddFileProcessingRequest(
 }
 
 inline FILESTATUS CreateNewFile(const std::string& path) {
-	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
 	try {
 		const fs::path filePath(ToPath(path));
 
@@ -138,7 +246,6 @@ inline FILESTATUS CreateNewFile(const std::string& path) {
 		if (fs::exists(filePath))
 			return FILESTATUS::ALREADY_EXISTS;
 
-		// app never truncates, even if the file appears in between
 		std::ofstream file(filePath, std::ios::app);
 
 		if (!file.is_open())
@@ -163,7 +270,6 @@ inline FILESTATUS CreateNewFile(const std::string& path) {
 }
 
 inline FILESTATUS RemoveFile(const std::string& path) {
-	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
 	namespace fs = std::filesystem;
 
 	if (ToPath(path).empty())
@@ -207,7 +313,6 @@ inline FILESTATUS MoveOrCopyFile(
 	const std::string& dest,
 	const bool copy = false
 ) {
-	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
 	namespace fs = std::filesystem;
 
 	if (src.empty() || dest.empty())
@@ -249,12 +354,14 @@ inline FILESTATUS MoveOrCopyFile(
 		}
 	}
 	else {
-		if (fs::exists(destPath, ec))
-			return FILESTATUS::ALREADY_EXISTS;
+		{
+			std::lock_guard<std::mutex> moveLock(fileMoveMutex);
+			if (fs::exists(destPath, ec))
+				return FILESTATUS::ALREADY_EXISTS;
 
-		fs::rename(srcPath, destPath, ec);
+			fs::rename(srcPath, destPath, ec);
+		}
 
-		// fallback: rename cannot cross drives, so copy and then delete
 		if (ec == std::errc::cross_device_link) {
 			ec.clear();
 			if (fs::copy_file(srcPath, destPath, ec) && !fs::remove(srcPath, ec)) {
@@ -280,176 +387,361 @@ inline FILESTATUS MoveOrCopyFile(
 	return FILESTATUS::SUCCESS;
 }
 
+inline FILESTATUS QueryFileTimestamp(
+	const fs::path& filePath,
+	const bool creation,
+	FileTimestamp& out
+) {
+#ifdef _WIN32
+	WIN32_FILE_ATTRIBUTE_DATA info{};
+
+	if (!GetFileAttributesExW(filePath.c_str(), GetFileExInfoStandard, &info)) {
+		const DWORD error = GetLastError();
+
+		if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+			return FILESTATUS::NOT_FOUND;
+
+		if (error == ERROR_ACCESS_DENIED)
+			return FILESTATUS::PERMISSION_DENIED;
+
+		return FILESTATUS::IO_ERROR;
+	}
+
+	const FILETIME fileTime = (creation) ? info.ftCreationTime : info.ftLastWriteTime;
+	SYSTEMTIME time{};
+
+	if (!FileTimeToSystemTime(&fileTime, &time))
+		return FILESTATUS::IO_ERROR;
+
+	out.ms = time.wMilliseconds;
+	out.ss = time.wSecond;
+	out.min = time.wMinute;
+	out.hh = time.wHour;
+	out.dd = time.wDay;
+	out.mm = time.wMonth;
+	out.yyyy = time.wYear;
+#else
+#ifdef __APPLE__
+	struct stat info {};
+	const int result = stat(filePath.c_str(), &info);
+#else
+	struct statx info {};
+	const int result = statx(
+		AT_FDCWD,
+		filePath.c_str(),
+		0,
+		STATX_BASIC_STATS | STATX_BTIME,
+		&info
+	);
+#endif
+
+	if (result != 0) {
+		if (errno == ENOENT)
+			return FILESTATUS::NOT_FOUND;
+
+		if (errno == EACCES)
+			return FILESTATUS::PERMISSION_DENIED;
+
+		return FILESTATUS::IO_ERROR;
+	}
+
+#ifdef __APPLE__
+	const auto stamp = (creation) ? info.st_birthtimespec : 
+		info.st_mtimespec;
+#else
+	if (creation && !(info.stx_mask & STATX_BTIME))
+		return FILESTATUS::NOT_SUPPORTED;
+
+	const auto stamp = (creation) ? info.stx_btime : info.stx_mtime;
+#endif
+	const std::time_t seconds = stamp.tv_sec;
+	std::tm time{};
+
+	if (!gmtime_r(&seconds, &time))
+		return FILESTATUS::IO_ERROR;
+
+	out.ms = static_cast<int>(stamp.tv_nsec / 1000000);
+	out.ss = time.tm_sec;
+	out.min = time.tm_min;
+	out.hh = time.tm_hour;
+	out.dd = time.tm_mday;
+	out.mm = time.tm_mon + 1;
+	out.yyyy = time.tm_year + 1900;
+#endif
+
+	return FILESTATUS::SUCCESS;
+}
+
+inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
+	try {
+		switch (req->Task)
+		{
+		case FileProcessingTask::Read: {
+			const auto& path = req->Path;
+			const fs::path filePath(ToPath(path));
+
+			if (path.empty() || filePath.filename().empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (!fs::exists(filePath)) {
+				req->Status = FILESTATUS::NOT_FOUND;
+				return;
+			}
+
+			if (fs::is_directory(filePath)) {
+				req->Status = FILESTATUS::NOT_A_FILE;
+				return;
+			}
+
+			std::ifstream file(filePath, std::ios::in | std::ios::binary);
+
+			if (!file.is_open()) {
+				req->Status = FILESTATUS::IO_ERROR;
+				return;
+			}
+
+			std::stringstream corpus;
+			corpus << file.rdbuf();
+			req->IOData = corpus.str();
+			file.close();
+
+			if (file.fail()) {
+				req->Status = FILESTATUS::IO_ERROR;
+				return;
+			}
+
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+
+		case FileProcessingTask::Write: {
+			const auto& path = req->Path;
+			const fs::path filePath(ToPath(path));
+
+			if (path.empty() || filePath.filename().empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (!fs::exists(filePath)) {
+				req->Status = FILESTATUS::NOT_FOUND;
+				return;
+			}
+			if (fs::is_directory(filePath)) {
+				req->Status = FILESTATUS::NOT_A_FILE;
+				return;
+			}
+			const auto* options = req->metaData.Get<WriteOptions>();
+			const bool trunc = options && options->trunc;
+			const auto outModes = std::ios::out | std::ios::binary
+				| (trunc ? std::ios::trunc : std::ios::app);
+
+			std::ofstream file(filePath, outModes);
+
+			if (!file.is_open()) {
+				req->Status = FILESTATUS::IO_ERROR;
+				return;
+			}
+
+			file << req->IOData;
+			file.close();
+
+			if (file.fail()) {
+				req->Status = FILESTATUS::IO_ERROR;
+				return;
+			}
+
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+
+		case FPT::Create: {
+			req->Status = CreateNewFile(req->Path);
+			return;
+		}
+		case FPT::Remove: {
+			req->Status = RemoveFile(req->Path);
+			return;
+		}
+		case FPT::MoveOrCopy: {
+			const auto* options = req->metaData.Get<MoveOrCopyOptions>();
+			const bool copy = (options) ? options->copy : false;
+			const std::string dest = (options) ? options->dest : "";
+			req->Status = MoveOrCopyFile(req->Path, dest, copy);
+			return;
+		}
+		case FPT::CheckFileExistence:
+		case FPT::CheckFileRegularFile: {
+			const fs::path filePath(ToPath(req->Path));
+
+			if (filePath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			const bool result = (req->Task == FPT::CheckFileExistence)
+				? fs::exists(filePath)
+				: fs::is_regular_file(filePath);
+			req->IOData = result ? "1" : "0";
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::FileSize: {
+			const fs::path filePath(ToPath(req->Path));
+
+			if (filePath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (!fs::exists(filePath)) {
+				req->Status = FILESTATUS::NOT_FOUND;
+				return;
+			}
+
+			if (!fs::is_regular_file(filePath)) {
+				req->Status = FILESTATUS::NOT_A_FILE;
+				return;
+			}
+
+			req->IOData = std::to_string(fs::file_size(filePath));
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::LastModified:
+		case FPT::CreationTimestamp: {
+			const fs::path filePath(ToPath(req->Path));
+
+			if (filePath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			FileTimestamp stamp;
+			req->Status = QueryFileTimestamp(
+				filePath,
+				req->Task == FPT::CreationTimestamp,
+				stamp
+			);
+
+			if (req->Status == FILESTATUS::SUCCESS) {
+				req->IOData = stamp.ToString();
+				req->metaData.Set(stamp);
+			}
+			return;
+		}
+		case FPT::Permissions:
+		case FPT::CheckReadOnly:
+		case FPT::FileType:
+		case FPT::SetPermissions:
+		case FPT::CheckSymobilcLink: {
+			const fs::path filePath(ToPath(req->Path));
+
+			if (filePath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (req->Task == FPT::CheckSymobilcLink) {
+				req->IOData = fs::is_symlink(fs::symlink_status(filePath)) ?
+					"1" : "0";
+				req->Status = FILESTATUS::SUCCESS;
+				return;
+			}
+
+			const auto status = (req->Task == FPT::FileType)
+				? fs::symlink_status(filePath)
+				: fs::status(filePath);
+
+			if (status.type() == fs::file_type::not_found) {
+				req->Status = FILESTATUS::NOT_FOUND;
+				return;
+			}
+
+			if (req->Task == FPT::SetPermissions) {
+				const auto* options = req->metaData.Get<PermissionOptions>();
+
+				if (!options) {
+					req->Status = FILESTATUS::UNKNOWN_ERROR;
+					return;
+				}
+
+				fs::permissions(
+					filePath,
+					(status.permissions() & ~fs::perms::all) |
+					ToPerms(options->permissions)
+				);
+			}
+			else if (req->Task == FPT::FileType) {
+				req->IOData = std::to_string(static_cast<int>(status.type()));
+			}
+			else if (req->Task == FPT::Permissions) {
+				req->metaData.Set(ToFilePermissions(status.permissions()));
+			}
+			else {
+				const auto writeBits = fs::perms::owner_write |
+					fs::perms::group_write |
+					fs::perms::others_write;
+				req->IOData = (status.permissions() & writeBits) == fs::perms::none ? 
+					"1" : "0";
+			}
+
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		default:
+			req->Status = FILESTATUS::IO_ERROR;
+			return;
+		}
+	}
+	catch (const fs::filesystem_error& e) {
+		if (e.code() == std::errc::permission_denied)
+			req->Status = FILESTATUS::PERMISSION_DENIED;
+		else
+			req->Status = FILESTATUS::IO_ERROR;
+	}
+	catch (...) {
+		req->Status = FILESTATUS::UNKNOWN_ERROR;
+	}
+}
+
 // could have used latest entry, however, an explicit ID was preferred to
 // enforce a safeguard against accidental misidentification.
 inline void ProcessFileProcessingRequest(const FPRVectorID ID) {
-	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
-	PFPRVectorType req = nullptr;
-	// Deprecated loop, replaced by a logically faster one
-	//for (auto& request : fileProcessingRequests) {
-	//	if (request.ID == ID) {
-	//		req = &request;
-	//		break;
-	//	}
-	//}
-	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
-		if (fileProcessingRequests[i].ID == ID) {
-			req = &fileProcessingRequests[i];
-			break;
+	FPRVectorType request{};
+	bool found = false;
+	{
+		APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+		// Deprecated loop, replaced by a logically faster one
+		//for (auto& request : fileProcessingRequests) {
+		//	if (request.ID == ID) {
+		//		req = &request;
+		//		break;
+		//	}
+		//}
+		for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+			if (fileProcessingRequests[i].ID == ID) {
+				if (fileProcessingRequests[i].Status == FILESTATUS::PENDING) {
+					fileProcessingRequests[i].Status = FILESTATUS::IN_PROGRESS;
+					request = fileProcessingRequests[i];
+					found = true;
+				}
+				break;
+			}
 		}
 	}
-	// a finished request is never run twice
-	if (req && req->Status == FILESTATUS::PENDING) {
-		try {
-			switch (req->Task)
-			{
-			case FileProcessingTask::Read: {
-				const auto& path = req->Path;
-				const fs::path filePath(ToPath(path));
+	if (!found)
+		return;
 
-				if (path.empty() || filePath.filename().empty()) {
-					req->Status = FILESTATUS::INVALID_PATH;
-					return;
-				}
+	ExecuteFileProcessingRequest(&request);
 
-				if (!fs::exists(filePath)) {
-					req->Status = FILESTATUS::NOT_FOUND;
-					return;
-				}
-
-				if (fs::is_directory(filePath)) {
-					req->Status = FILESTATUS::NOT_A_FILE;
-					return;
-				}
-
-				std::ifstream file(filePath, std::ios::in | std::ios::binary);
-
-				if (!file.is_open()) {
-					req->Status = FILESTATUS::IO_ERROR;
-					return;
-				}
-
-				std::stringstream corpus;
-				corpus << file.rdbuf();
-				req->IOData = corpus.str();
-				file.close();
-
-				if (file.fail()) {
-					req->Status = FILESTATUS::IO_ERROR;
-					return;
-				}
-
-				req->Status = FILESTATUS::SUCCESS;
-				return;
-			}
-
-			case FileProcessingTask::Write: {
-				const auto& path = req->Path;
-				const fs::path filePath(ToPath(path));
-
-				if (path.empty() || filePath.filename().empty()) {
-					req->Status = FILESTATUS::INVALID_PATH;
-					return;
-				}
-
-				if (!fs::exists(filePath)) {
-					req->Status = FILESTATUS::NOT_FOUND;
-					return;
-				}
-				if (fs::is_directory(filePath)) {
-					req->Status = FILESTATUS::NOT_A_FILE;
-					return;
-				}
-				const auto* options = req->metaData.Get<WriteOptions>();
-				const bool trunc = options && options->trunc;
-				const auto outModes = std::ios::out | std::ios::binary
-					| (trunc ? std::ios::trunc : std::ios::app);
-
-				std::ofstream file(filePath, outModes);
-
-				if (!file.is_open()) {
-					req->Status = FILESTATUS::IO_ERROR;
-					return;
-				}
-
-				file << req->IOData;
-				file.close();
-
-				if (file.fail()) {
-					req->Status = FILESTATUS::IO_ERROR;
-					return;
-				}
-
-				req->Status = FILESTATUS::SUCCESS;
-				return;
-			}
-
-			case FPT::Create: {
-				req->Status = CreateNewFile(req->Path);
-				return;
-			}
-			case FPT::Remove: {
-				req->Status = RemoveFile(req->Path);
-				return;
-			}
-			case FPT::MoveOrCopy: {
-				const auto* options = req->metaData.Get<MoveOrCopyOptions>();
-				const bool copy = (options) ? options->copy : false;
-				const std::string dest = (options) ? options->dest : "";
-				req->Status = MoveOrCopyFile(req->Path, dest, copy);
-				return;
-			}
-			case FPT::CheckFileExistence:
-			case FPT::CheckFileRegularFile: {
-				const fs::path filePath(ToPath(req->Path));
-
-				if (filePath.empty()) {
-					req->Status = FILESTATUS::INVALID_PATH;
-					return;
-				}
-
-				const bool result = (req->Task == FPT::CheckFileExistence)
-					? fs::exists(filePath)
-					: fs::is_regular_file(filePath);
-				req->IOData = result ? "1" : "0";
-				req->Status = FILESTATUS::SUCCESS;
-				return;
-			}
-			case FPT::FileSize: {
-				const fs::path filePath(ToPath(req->Path));
-
-				if (filePath.empty()) {
-					req->Status = FILESTATUS::INVALID_PATH;
-					return;
-				}
-
-				if (!fs::exists(filePath)) {
-					req->Status = FILESTATUS::NOT_FOUND;
-					return;
-				}
-
-				if (!fs::is_regular_file(filePath)) {
-					req->Status = FILESTATUS::NOT_A_FILE;
-					return;
-				}
-
-				req->IOData = std::to_string(fs::file_size(filePath));
-				req->Status = FILESTATUS::SUCCESS;
-				return;
-			}
-			default:
-				req->Status = FILESTATUS::IO_ERROR;
-				return;
-			}
-		}
-		catch (const fs::filesystem_error& e) {
-			if (e.code() == std::errc::permission_denied)
-				req->Status = FILESTATUS::PERMISSION_DENIED;
-			else
-				req->Status = FILESTATUS::IO_ERROR;
-		}
-		catch (...) {
-			req->Status = FILESTATUS::UNKNOWN_ERROR;
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		if (fileProcessingRequests[i].ID == ID) {
+			fileProcessingRequests[i] = std::move(request);
+			break;
 		}
 	}
 }
@@ -485,7 +777,9 @@ inline bool RequestedFileProcessCheckEvaluation_Bool(NT_INT requestID) {
 			// we dont fetch the wrong data 
 			if (request.Status != FILESTATUS::SUCCESS
 				|| (request.Task != FPT::CheckFileExistence
-					&& request.Task != FPT::CheckFileRegularFile))
+					&& request.Task != FPT::CheckFileRegularFile
+					&& request.Task != FPT::CheckReadOnly
+					&& request.Task != FPT::CheckSymobilcLink))
 				return false;
 			NT_INT value = STR_TO_NT_INT_CONV_METHOD(request.IOData);
 			return (bool)(value);
@@ -494,6 +788,16 @@ inline bool RequestedFileProcessCheckEvaluation_Bool(NT_INT requestID) {
 	return (bool)(0);
 }
 
+
+inline std::string ReadFileProcessOutput(NT_INT requestID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		if (fileProcessingRequests[i].ID == requestID) {
+			return fileProcessingRequests[i].IOData;
+		}
+	}
+	return "";
+}
 
 inline NT_INT RequestFileRead(const std::string& path) {
 	NT_INT ID = AddFileProcessingRequest(FPT::Read, path);
@@ -629,6 +933,155 @@ inline NT_INT RequestFileRegularFileCheck(const std::string& path) {
 
 inline bool RequestedFileRegularFileCheck(const NT_INT requestID) {
 	return RequestedFileProcessCheckEvaluation_Bool(requestID);
+}
+
+// timestamps follow this convection --> ms/ss/minmin/hh/dd/mm/yyyy
+inline NT_INT RequesteFileLastModifiedTime(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::LastModified,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline std::string RequestedFileLastModifiedTime(const NT_INT& requestID) {
+	return ReadFileProcessOutput(requestID);
+}
+
+inline FileTimestamp RequestedFileLastModifiedTimestamp(const NT_INT requestID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		if (fileProcessingRequests[i].ID == requestID) {
+			if (fileProcessingRequests[i].Status == FILESTATUS::SUCCESS
+				&& fileProcessingRequests[i].Task == FPT::LastModified) {
+				const auto* result = fileProcessingRequests[i].metaData.Get<FileTimestamp>();
+
+				if (result)
+					return *result;
+			}
+		}
+	}
+	return FileTimestamp{};
+}
+
+inline NT_INT RequestFileCreationTime(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::CreationTimestamp,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline std::string RequestedFileCreationTime(const NT_INT& requestID) {
+	return ReadFileProcessOutput(requestID);
+}
+
+inline FileTimestamp RequestedFileCreationTimestamp(const NT_INT requestID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		if (fileProcessingRequests[i].ID == requestID) {
+			if (fileProcessingRequests[i].Status == FILESTATUS::SUCCESS
+				&& fileProcessingRequests[i].Task == FPT::CreationTimestamp) {
+				const auto* result = fileProcessingRequests[i].metaData.Get<FileTimestamp>();
+
+				if (result)
+					return *result;
+			}
+		}
+	}
+	return FileTimestamp{};
+}
+
+inline NT_INT RequestFilePermissions(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::Permissions,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline FilePermissions RequestedFilePermissions(const NT_INT requestID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		if (fileProcessingRequests[i].ID == requestID) {
+			if (fileProcessingRequests[i].Status == FILESTATUS::SUCCESS
+				&& fileProcessingRequests[i].Task == FPT::Permissions) {
+				const auto* result = fileProcessingRequests[i].metaData.Get<FilePermissions>();
+
+				if (result)
+					return *result;
+			}
+		}
+	}
+	return FilePermissions{};
+}
+
+inline NT_INT RequestFilePermissionsChange(
+	const std::string& path,
+	const FilePermissions& permissions
+) {
+	RequestMetaData metaData;
+	metaData.Set(PermissionOptions{ permissions });
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::SetPermissions,
+		path,
+		metaData
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline NT_INT RequestFileSymbolicLinkCheck(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::CheckSymobilcLink,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline bool RequestedFileSymbolicLinkCheck(const NT_INT requestID) {
+	return RequestedFileProcessCheckEvaluation_Bool(requestID);
+}
+
+inline NT_INT RequestFileReadOnlyCheck(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::CheckReadOnly,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline bool RequestedFileReadOnlyCheck(const NT_INT requestID) {
+	return RequestedFileProcessCheckEvaluation_Bool(requestID);
+}
+
+inline NT_INT RequestFileType(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::FileType,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline fs::file_type RequestedFileType(const NT_INT requestID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		if (fileProcessingRequests[i].ID == requestID) {
+			if (fileProcessingRequests[i].Status == FILESTATUS::SUCCESS
+				&& fileProcessingRequests[i].Task == FPT::FileType) {
+				return static_cast<fs::file_type>(
+					STR_TO_NT_INT_CONV_METHOD(fileProcessingRequests[i].IOData)
+					);
+			}
+		}
+	}
+	return fs::file_type::none;
 }
 
 // Call when you want remove a specific record
