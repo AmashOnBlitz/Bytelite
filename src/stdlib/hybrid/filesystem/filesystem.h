@@ -13,10 +13,11 @@
 #include <utility>
 #include <mutex>
 
-#define STR_BYTEVITE_INTERNAL_ERR "_$%@_Bytevite_Faced_Error_*&^#_"
-#define NT_PATH std::string
-#define NT_INT long long
-#define FPRVectorID long long 
+//#define STR_BYTEVITE_INTERNAL_ERR "_$%@_Bytevite_Faced_Error_*&^#_"
+typedef std::string NT_PATH;
+typedef long long NT_INT;
+#define STR_TO_NT_INT_CONV_METHOD std::stoll
+typedef long long FPRVectorID;
 #define APPLY_RECURSIVE_FILE_PROCESSING_MUTEX \
 std::lock_guard<std::recursive_mutex> lock(fileProcessingMutex)
 namespace fs = std::filesystem;
@@ -40,7 +41,10 @@ typedef enum _FileProcessingTask {
 	Read,
 	Write,
 	MoveOrCopy,
-	Remove
+	Remove,
+	CheckFileExistence,
+	CheckFileRegularFile,
+	FileSize
 } FileProcessingTask, FPT, * PFileProcessingTask, * PFPT;
 
 
@@ -68,7 +72,7 @@ struct MoveOrCopyOptions {
 	bool copy = false;
 };
 
-inline fs::path ToPath(const std::string& utf8) {
+inline fs::path ToPath(const std::string& utf8) 
 	// an embedded null would silently cut the path short
 	if (utf8.find('\0') != std::string::npos)
 		return {};
@@ -395,6 +399,44 @@ inline void ProcessFileProcessingRequest(const FPRVectorID ID) {
 				req->Status = MoveOrCopyFile(req->Path, dest, copy);
 				return;
 			}
+			case FPT::CheckFileExistence:
+			case FPT::CheckFileRegularFile: {
+				const fs::path filePath(ToPath(req->Path));
+
+				if (filePath.empty()) {
+					req->Status = FILESTATUS::INVALID_PATH;
+					return;
+				}
+
+				const bool result = (req->Task == FPT::CheckFileExistence)
+					? fs::exists(filePath)
+					: fs::is_regular_file(filePath);
+				req->IOData = result ? "1" : "0";
+				req->Status = FILESTATUS::SUCCESS;
+				return;
+			}
+			case FPT::FileSize: {
+				const fs::path filePath(ToPath(req->Path));
+
+				if (filePath.empty()) {
+					req->Status = FILESTATUS::INVALID_PATH;
+					return;
+				}
+
+				if (!fs::exists(filePath)) {
+					req->Status = FILESTATUS::NOT_FOUND;
+					return;
+				}
+
+				if (!fs::is_regular_file(filePath)) {
+					req->Status = FILESTATUS::NOT_A_FILE;
+					return;
+				}
+
+				req->IOData = std::to_string(fs::file_size(filePath));
+				req->Status = FILESTATUS::SUCCESS;
+				return;
+			}
 			default:
 				req->Status = FILESTATUS::IO_ERROR;
 				return;
@@ -431,6 +473,25 @@ inline FILESTATUS RequestedFileProcessError(NT_INT requestID) {
 		}
 	}
 	return FILESTATUS::REQUEST_NOT_FOUND;
+}
+
+
+inline bool RequestedFileProcessCheckEvaluation_Bool(NT_INT requestID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		const auto& request = fileProcessingRequests[i];
+		if (request.ID == requestID) {
+			// stoll throws on empty or non numeric data, so ensuring 
+			// we dont fetch the wrong data 
+			if (request.Status != FILESTATUS::SUCCESS
+				|| (request.Task != FPT::CheckFileExistence
+					&& request.Task != FPT::CheckFileRegularFile))
+				return false;
+			NT_INT value = STR_TO_NT_INT_CONV_METHOD(request.IOData);
+			return (bool)(value);
+		}
+	}
+	return (bool)(0);
 }
 
 
@@ -519,7 +580,58 @@ inline NT_INT RequestFileCopyingOrMoving(
 	return ID;
 }
 
-// Call if wanna remove a record
+inline NT_INT RequestFileExistenceCheck(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::CheckFileExistence,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline bool RequestedFileExistenceCheck(const NT_INT requestID) {
+	return RequestedFileProcessCheckEvaluation_Bool(requestID);
+}
+
+//Size query returns no of bytes 
+inline NT_INT RequestFileSize(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::FileSize,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline NT_INT RequestedFileSize(const NT_INT requestID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		const auto& request = fileProcessingRequests[i];
+		if (request.ID == requestID) {
+			if (request.Status != FILESTATUS::SUCCESS
+				|| request.Task != FPT::FileSize)
+				return 0;
+			return STR_TO_NT_INT_CONV_METHOD(request.IOData);
+		}
+	}
+	return 0;
+}
+
+
+inline NT_INT RequestFileRegularFileCheck(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::CheckFileRegularFile,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline bool RequestedFileRegularFileCheck(const NT_INT requestID) {
+	return RequestedFileProcessCheckEvaluation_Bool(requestID);
+}
+
+// Call when you want remove a specific record
 inline void ReleaseFileProcessingRequest(NT_INT requestID) {
 	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
 	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
