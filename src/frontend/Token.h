@@ -90,6 +90,11 @@ enum class TokenType {
 	KwOperator,
 	KwPrivate,
 
+        KwTry,
+        KwCatch,
+        KwFinally,
+        KwThrow,
+
 	StringStart,
 	StringMiddle,
 	StringEnd
@@ -192,6 +197,11 @@ inline const char* TokenTypeName(TokenType type) {
 	case TokenType::KwSelf:          return "KwSelf";
 	case TokenType::KwOperator:      return "KwOperator";
 	case TokenType::KwPrivate:       return "KwPrivate";
+
+        case TokenType::KwTry:           return "KwTry";
+        case TokenType::KwCatch:         return "KwCatch";
+        case TokenType::KwFinally:       return "KwFinally";
+        case TokenType::KwThrow:         return "KwThrow";
 
 	case TokenType::StringStart:   return "StringStart";
 	case TokenType::StringMiddle:  return "StringMiddle";

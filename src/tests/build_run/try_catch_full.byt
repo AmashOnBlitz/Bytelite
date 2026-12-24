@@ -1,0 +1,114 @@
+Struct NotFound { var path: String; }
+Struct Weird { var code: Int; }
+Class AuthError { var code: Int; fn init(c: Int) { self.code = c; } }
+
+fn boom() -> String { return "boom"; }
+
+fn risky(kind: Int) -> Int
+{
+    if (kind == 0) { throw "plain string"; }
+    if (kind == 1) { throw NotFound { path: "/x" }; }
+    if (kind == 2) { throw AuthError(401); }
+    if (kind == 3) { var a: Int = 1 / 0; return a; }
+    if (kind == 4) { var arr: Int[] = []; return arr[2]; }
+    return 99;
+}
+
+fn main() -> Int
+{
+    print("== 1: simple catch ==");
+    try { risky(0); print("unreachable"); }
+    catch (e: String) { print("caught string: ${e}"); }
+
+    print("== 2: typed catch picks right clause ==");
+    try { risky(1); }
+    catch (e: String) { print("wrong clause!"); }
+    catch (e: NotFound) { print("NotFound at ${e.path}"); }
+
+    print("== 3: class exception ==");
+    try { risky(2); }
+    catch (e: AuthError) { print("auth code ${e.code}"); }
+
+    print("== 4: catch-all rethrows unknown ==");
+    try {
+        try { risky(1); }
+        catch (e: AuthError) { print("nope"); }
+    }
+    catch (e: NotFound) { print("outer caught ${e.path}"); }
+
+    print("== 5: runtime error becomes exception ==");
+    try { risky(3); }
+    catch (e) { print("caught panic: ${e}"); }
+
+    print("== 6: finally runs ==");
+    var ran: Int = 0;
+    try { ran = 1; } catch (e) { ran = 2; } finally { print("finally ${ran}"); }
+
+    print("== 7: finally after catch ==");
+    try { throw "x"; }
+    catch (e) { print("in catch"); }
+    finally { print("in finally"); }
+
+    print("== 8: nested try ==");
+    try {
+        try { throw "inner"; }
+        catch (e: String) { throw "re-thrown"; }
+    }
+    catch (e) { print("outer got ${e}"); }
+
+    print("== 9: propagation through fn ==");
+    try { risky(0); }
+    catch (e) { print("propagated: ${e}"); }
+
+    print("== 10: order matters - first match wins ==");
+    try { risky(0); }
+    catch (e) { print("generic got it"); }
+    catch (e: String) { print("never reached"); }
+
+    runExtra();
+    return 0;
+}
+
+fn returnsFromTry() -> Int
+{
+    try { return 42; }
+    catch (e) { return -1; }
+    finally { print("finally-on-return"); }
+}
+
+fn loopsWithExits() -> Int
+{
+    var hits: Int = 0;
+    for (var i in 0..99) {
+        try {
+            if (i % 2 == 0) { continue; }
+            if (i > 90) { break; }
+            try { throw Weird { code: i }; }
+            catch (e: String) { hits = hits + 1000; }
+        }
+        catch (e: Weird) { hits = hits + 1; }
+        finally { hits = hits + 1; }
+    }
+    return hits;
+}
+
+fn runExtra() -> Int
+{
+    print("== 11: return from try runs finally ==");
+    var r: Int = returnsFromTry();
+    print("r=${r}");
+
+    print("== 12: break/continue unwind frames ==");
+    var h: Int = loopsWithExits();
+    print("h=${h}");
+
+    print("== 13: catch-all catches structs and panics ==");
+    try { throw Weird { code: 5 }; }
+    catch (e) { print("all got struct"); }
+
+    try { var x: Int = 1 % 0; print(x); }
+    catch (e) { print("all got panic: ${e}"); }
+
+    print("ALL 13 DONE");
+    return 0;
+}

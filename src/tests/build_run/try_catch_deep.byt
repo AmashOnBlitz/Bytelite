@@ -1,0 +1,18 @@
+fn thrower(kind: Int) -> Int
+{
+    if (kind == 4) { var x: Int = 10 % 0; return x; }
+    if (kind == 6) { var arr: Int[] = [1]; return arr[9]; }
+    if (kind == 0) { throw "text"; }
+    return 7;
+}
+
+fn main() -> Int
+{
+    var hits: Int = 0;
+    try { thrower(4); } catch (e) { hits++; }
+    try { thrower(6); } catch (e) { hits++; }
+    try { thrower(0); } catch (e) { hits++; }
+    print("hits=${hits}");
+    if (hits == 3) { print("DEEP TRY TESTS PASSED"); return 0; }
+    return 1;
+}

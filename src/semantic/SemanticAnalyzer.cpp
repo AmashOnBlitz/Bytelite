@@ -1,5 +1,6 @@
 #include "SemanticAnalyzer.h"
 #include <algorithm>
+#include <fstream>
 #include <filesystem>
 #include <cctype>
 
@@ -542,6 +543,8 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 		return;
 	}
 
+WarnNarrowNative(function);
+
 	if (function.isNative) {
 		NativeFunction native;
 		native.name = function.name;
@@ -981,6 +984,89 @@ bool SemanticAnalyzer::IsNativeStructField(const Type* type) const
                 || type == mTypes.String() || IsNativeEnumType(type);
 }
 
+
+void SemanticAnalyzer::WarnNarrowNative(const FunctionStatement& function)
+{
+	if (!function.isNative || mCppHeaders.empty())
+		return;
+
+	static std::set<std::string> warned;
+	for (const std::string& header : mCppHeaders) {
+		if (header.size() < 3 || header.front() != '"' || header.back() != '"')
+			continue;
+		const std::string file = header.substr(1, header.size() - 2);
+		std::ifstream in(file);
+		if (!in)
+			continue;
+		const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		const std::string key = " " + function.name + "(";
+		std::size_t at = text.find(key);
+		while (at != std::string::npos) {
+			std::size_t open = at + key.size() - 1;
+			std::size_t close = open;
+			int depth = 1;
+			while (close + 1 < text.size() && depth > 0) {
+				close++;
+				if (text[close] == '(') depth++;
+				if (text[close] == ')') depth--;
+			}
+			const std::string params = text.substr(open + 1, close - open - 1);
+			std::size_t declStart = 0;
+			for (std::size_t i = at; i-- > 0;) {
+				const char c = text[i];
+				if (c == ';' || c == '{' || c == '}' || c == '\n') {
+					declStart = i + 1;
+					break;
+				}
+			}
+			const std::string ret = text.substr(declStart, at - declStart);
+			const std::vector<std::string> narrow = { "int", "float", "unsigned", "short", "char" };
+			for (const std::string& word : narrow) {
+				std::size_t p = 0;
+				while ((p = params.find(word, p)) != std::string::npos) {
+					const char before = p == 0 ? '(' : params[p - 1];
+					const std::size_t after = p + word.size();
+					const char next = after < params.size() ? params[after] : ',';
+					const bool delimited = (before == ' ' || before == '(' || before == ',' || before == '*')
+						&& (next == ' ' || next == ',' || next == ')' || next == '*');
+					if (delimited && warned.insert(function.name + "@" + word + "@" + file).second) {
+						if (word == "int")
+							Warning(function.line, function.column,
+								"native fn '" + function.name + "': the C++ header uses 'int' (32-bit); Bytevite Int is 64-bit - use 'long long'");
+						else if (word == "float")
+							Warning(function.line, function.column,
+								"native fn '" + function.name + "': the C++ header uses 'float' (32-bit); Bytevite Float is 64-bit - use 'double'");
+						else
+							Warning(function.line, function.column,
+								"native fn '" + function.name + "': the C++ header uses '" + word + "'; use long long / double / bool / std::string at the border");
+					}
+					p += word.size();
+				}
+				p = 0;
+				while ((p = ret.find(word, p)) != std::string::npos) {
+					const bool retDelimited =
+						(p == 0 || ret[p - 1] == ' ' || ret[p - 1] == '\t' || ret[p - 1] == '*' || ret[p - 1] == '\n')
+						&& (p + word.size() == ret.size() || ret[p + word.size()] == ' ' || ret[p + word.size()] == '\t'
+							|| ret[p + word.size()] == '\n' || ret[p + word.size()] == '*');
+					if (retDelimited && warned.insert(function.name + "@" + word + "@ret@" + file).second) {
+						if (word == "int")
+							Warning(function.line, function.column,
+								"native fn '" + function.name + "': the C++ header returns 'int' (32-bit); Bytevite Int is 64-bit - use 'long long'");
+						else if (word == "float")
+							Warning(function.line, function.column,
+								"native fn '" + function.name + "': the C++ header returns 'float' (32-bit); Bytevite Float is 64-bit - use 'double'");
+						else
+							Warning(function.line, function.column,
+								"native fn '" + function.name + "': the C++ header returns '" + word + "'; use long long / double / bool / std::string at the border");
+					}
+					p += word.size();
+				}
+			}
+			at = text.find(key, close);
+		}
+	}
+}
+
 std::string SemanticAnalyzer::JoinCppHeaders() const
 {
 	std::string joined;
@@ -1212,6 +1298,14 @@ void SemanticAnalyzer::CheckStatement(Statement& stmt)
 		CheckReturn(*ret);
 		return;
 	}
+        if (auto* tryStmt = dynamic_cast<TryStatement*>(&stmt)) {
+                CheckTry(*tryStmt);
+                return;
+        }
+        if (auto* throwStmt = dynamic_cast<ThrowStatement*>(&stmt)) {
+                CheckThrow(*throwStmt);
+                return;
+        }
 	if (dynamic_cast<BreakStatement*>(&stmt)) {
 		if (mLoopDepth <= 0)
 			Error(stmt.line, stmt.column, "'break' is only allowed inside a loop");
@@ -1707,6 +1801,111 @@ void SemanticAnalyzer::CheckReturn(ReturnStatement& stmt)
 			  + mCurrentReturnType->name + ConversionHint(valueType, mCurrentReturnType));
 	}
 	mReachable = false;
+}
+
+void SemanticAnalyzer::CheckTry(TryStatement& stmt)
+{
+        bool savedReachable = mReachable;
+        auto savedAssigned = mAssigned;
+        auto savedNarrowed = mNarrowed;
+        int savedLoopDepth = mLoopDepth;
+
+        if (stmt.tryBody) {
+                mReachable = true;
+                mLoopDepth = savedLoopDepth;
+                CheckStatement(*stmt.tryBody);
+        }
+        auto afterTryAssigned = mAssigned;
+        bool afterTryReachable = mReachable;
+
+        std::vector<std::pair<std::set<int>, bool>> catchOutcomes;
+        bool anyCatchReachable = false;
+        for (CatchClause& clause : stmt.catches) {
+                mAssigned = savedAssigned;
+                mReachable = true;
+                mNarrowed = savedNarrowed;
+                mLoopDepth = savedLoopDepth;
+
+                PushScope();
+
+                const Type* catchType = mTypes.String();
+                if (!clause.typeName.empty() && clause.typeName != "String") {
+                        catchType = ResolveType(clause.typeName, clause.line, clause.column, false);
+                        if (IsError(catchType)) {
+                                PopScope();
+                                catchOutcomes.push_back({ mAssigned, false });
+                                continue;
+                        }
+                        if (!catchType->IsUserType()) {
+                                Error(clause.line, clause.column,
+                                          "catch type '" + catchType->name + "' is not an exception; an exception is a String or a Class");
+                        }
+                }
+                clause.type = catchType;
+
+                Symbol symbol{ SymbolKind::Parameter, clause.name, catchType, true, clause.line, clause.column, mNextSymbolId++ };
+                Current().Declare(symbol);
+                clause.symbolId = symbol.id;
+                mAssigned.insert(symbol.id);
+
+                if (clause.body)
+                        CheckStatement(*clause.body);
+
+                PopScope();
+                catchOutcomes.push_back({ mAssigned, mReachable });
+                if (mReachable) anyCatchReachable = true;
+        }
+
+        mNarrowed = savedNarrowed;
+        if (anyCatchReachable) {
+                std::set<int> both;
+                for (const auto& outcome : catchOutcomes) {
+                        if (!outcome.second) continue;
+                        if (afterTryReachable) {
+                                for (int id : outcome.first)
+                                        if (afterTryAssigned.count(id)) both.insert(id);
+                        }
+                }
+                mAssigned = afterTryReachable ? both : savedAssigned;
+                for (const auto& outcome : catchOutcomes) {
+                        if (!outcome.second) continue;
+                        if (!afterTryReachable)
+                                mAssigned.insert(outcome.first.begin(), outcome.first.end());
+                }
+                mReachable = true;
+        }
+        else {
+                mAssigned = afterTryReachable ? afterTryAssigned : savedAssigned;
+                mReachable = afterTryReachable;
+        }
+
+        if (stmt.finallyBody) {
+                mReachable = true;
+                mLoopDepth = savedLoopDepth;
+                mAssigned = savedAssigned;
+                mNarrowed = savedNarrowed;
+                CheckStatement(*stmt.finallyBody);
+        }
+        else {
+                mLoopDepth = savedLoopDepth;
+        }
+}
+
+void SemanticAnalyzer::CheckThrow(ThrowStatement& stmt)
+{
+        const Type* valueType = CheckExpr(stmt.value);
+        if (IsError(valueType)) {
+                mReachable = false;
+                return;
+        }
+        if (valueType == mTypes.Void()) {
+                Error(stmt.value->line, stmt.value->column, "a Void value can't be thrown");
+        }
+        else if (valueType != mTypes.String() && !valueType->IsUserType()) {
+                Error(stmt.value->line, stmt.value->column,
+                          "cannot throw a " + valueType->name + "; an exception is a String or a Class");
+        }
+        mReachable = false;
 }
 
 const Type* SemanticAnalyzer::ResolveType(const std::string& name, int line, int column, bool allowVoid)

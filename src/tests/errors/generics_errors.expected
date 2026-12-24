@@ -1,0 +1,8 @@
+3:8 native fn 'badBox': parameter 'a' is T[], but a native template only takes its type parameters (like T), Int, Float, Bool and String
+11:1 parameter 'a' is declared twice in 'same'
+23:15 cannot call 'pick<T>(T, T)' with (Int, String): argument 2 ('b'): T was already Int (from argument 1), but this is String
+24:15 cannot call 'pick<T>(T, T)' with (String, String): argument 1 ('a'): T was given as Int, but this is String
+25:15 cannot call 'pick<T>(T, T)' with (Int): it takes 2 arguments, but this call passes 1
+26:15 cannot call 'pick<T>(T, T)' with (Int, Int): unknown type 'string'; did you mean 'String'?
+27:15 cannot call 'make<T>()' with (): 'T' is not used by any parameter, so it cannot be inferred; write make<...>(...) to choose the types yourself
+28:15 cannot call 'twice<T>(T)' with (Int[]): T is Int[], but a native template only works with Int, Float, Bool and String

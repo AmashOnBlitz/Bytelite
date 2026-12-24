@@ -56,6 +56,8 @@ private:
 	StatementPointer ParseReturn();
 	StatementPointer ParseBreak();
 	StatementPointer ParseContinue();
+        StatementPointer ParseTry();
+        StatementPointer ParseThrow();
 	StatementPointer ParseFunction();
 	StatementPointer ParseFor();
 	ExpressionPointer Cast();

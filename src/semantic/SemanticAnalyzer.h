@@ -55,6 +55,7 @@ private:
         bool IsNativeEnumType(const Type* type) const;
         bool IsNativeStructField(const Type* type) const;
 	std::string JoinCppHeaders() const;
+        void WarnNarrowNative(const FunctionStatement& function);
 	bool IsError(const Type* type) const {
 		return type == mTypes.Error();
 	}
@@ -133,6 +134,8 @@ private:
 	void CheckFor(ForStatement& stmt);
 	void CheckForRange(ForRange& stmt);
 	void CheckReturn(ReturnStatement& stmt);
+        void CheckTry(TryStatement& stmt);
+        void CheckThrow(ThrowStatement& stmt);
 	bool IsPlaceExpr(Expression& expr) const;
 
 	const Type* ResolveType(

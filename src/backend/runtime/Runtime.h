@@ -13,12 +13,30 @@ struct BlArray {
 	void* data;
 };
 
+struct BlException {
+	void* value;
+	const char* kind;
+	int line;
+	bool isPanic;
+};
+
 extern "C" {
 	extern int bl_line;
+	extern struct BlException* bl_active_exception;
 
 	[[noreturn]] void bl_panic(const char* message, int line);
 	[[noreturn]] void bl_native_panic(const char* message);
 	void* bl_alloc(long long bytes);
+
+	void* bl_push_jump();
+	void bl_pop_frames(long long count);
+	[[noreturn]] void bl_throw_string(void* value, const char* kind);
+	[[noreturn]] void bl_throw_boxed(void* value, const char* kind);
+	[[noreturn]] void bl_rethrow();
+	void* bl_current_exception();
+	BlString* bl_exception_text();
+	bool bl_exception_matches(const char* kind);
+	void bl_clear_exception();
 
 	BlString* bl_str_concat(const BlString* a, const BlString* b);
 	bool bl_str_eq(const BlString* a, const BlString* b);

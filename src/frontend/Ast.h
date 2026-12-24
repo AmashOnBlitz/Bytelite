@@ -590,6 +590,67 @@ public:
 	}
 };
 
+struct CatchClause {
+        std::string name;
+        std::string typeName;
+        int symbolId = -1;
+        const Type* type = nullptr;
+        StatementPointer body;
+        int line = 0;
+        int column = 0;
+};
+
+class TryStatement : public Statement {
+public:
+        StatementPointer tryBody;
+        std::vector<CatchClause> catches;
+        StatementPointer finallyBody;
+        TryStatement(StatementPointer t, std::vector<CatchClause> c, StatementPointer f, int l, int c_)
+                : Statement(l, c_), tryBody(std::move(t)), catches(std::move(c)), finallyBody(std::move(f)) {
+        }
+        OVERRIDE__TO_STRING__FUNCTION{
+                std::string s = "(try " + tryBody->ToString();
+                for (const CatchClause& clause : catches)
+                        s += " (catch " + (clause.typeName.empty() ? std::string("*") : clause.typeName)
+                        + " " + clause.name + " " + clause.body->ToString() + ")";
+                if (finallyBody) s += " (finally " + finallyBody->ToString() + ")";
+                return s + ")";
+        }
+                OVERRIDE__CLONE__STMT{
+                        std::vector<CatchClause> copied;
+                        for (const CatchClause& clause : catches) {
+                                CatchClause copy;
+                                copy.name = clause.name;
+                                copy.typeName = SubstituteType(clause.typeName, bindings);
+                                copy.body = CloneStmt(clause.body, bindings);
+                                copy.line = clause.line;
+                                copy.column = clause.column;
+                                copied.push_back(std::move(copy));
+                        }
+                        return std::make_unique<TryStatement>(
+                                CloneStmt(tryBody, bindings),
+                                std::move(copied),
+                                CloneStmt(finallyBody, bindings),
+                                line,
+                                column
+                        );
+        }
+};
+
+class ThrowStatement : public Statement {
+public:
+        ExpressionPointer value;
+        ThrowStatement(ExpressionPointer v, int l, int c)
+                : Statement(l, c), value(std::move(v)) {
+        }
+        OVERRIDE__TO_STRING__FUNCTION{
+                return "(throw " + value->ToString() + ")";
+        }
+                OVERRIDE__CLONE__STMT{
+                        return std::make_unique<ThrowStatement>(CloneExpr(value, bindings), line, column);
+        }
+};
+
 class ContinueStatement : public Statement {
 public:
 	ContinueStatement(int l, int c) : Statement(l, c) {

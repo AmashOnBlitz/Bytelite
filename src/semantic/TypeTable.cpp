@@ -152,6 +152,7 @@ void TypeTable::AddField(
 		isPrivate
 	});
 }
+
 void TypeTable::AddEnumValue(const Type* owner, const std::string& name, long long value)
 {
         Type* type = mByName.at(owner->name);

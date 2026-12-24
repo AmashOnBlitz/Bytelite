@@ -1,0 +1,6 @@
+fn main() -> Int
+{
+    try { }
+    catch (e: Int) { }
+    return 0;
+}

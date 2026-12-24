@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.20)
 
 # Hot Reload for MSVC
 if (POLICY CMP0141)
@@ -981,4 +981,58 @@ add_test(NAME installed_compiler_runs
 )
 set_tests_properties(installed_compiler_runs PROPERTIES
     PASS_REGULAR_EXPRESSION "INSTALLED_PASS"
+    ENVIRONMENT "${BYTELET_TEST_ENV}")bytevite_build_run_test(br_try_catch_full
+    "src/tests/build_run/try_catch_full.byt" 0
+    "== 1: simple catch ==
+caught string: plain string
+== 2: typed catch picks right clause ==
+NotFound at /x
+== 3: class exception ==
+auth code 401
+== 4: catch-all rethrows unknown ==
+outer caught /x
+== 5: runtime error becomes exception ==
+caught panic: runtime error: division by zero
+== 6: finally runs ==
+finally 1
+== 7: finally after catch ==
+in catch
+in finally
+== 8: nested try ==
+outer got re-thrown
+== 9: propagation through fn ==
+propagated: plain string
+== 10: order matters - first match wins ==
+generic got it
+== 11: return from try runs finally ==
+finally-on-return
+r=42
+== 12: break/continue unwind frames ==
+h=137
+== 13: catch-all catches structs and panics ==
+all got struct
+all got panic: runtime error: division by zero
+ALL 13 DONE
+"
+)
+
+bytevite_build_run_test(br_try_catch_deep
+    "src/tests/build_run/try_catch_deep.byt" 0
+    "hits=3\nDEEP TRY TESTS PASSED\n"
+)
+
+bytevite_error_test(err_try_catch_errors
+    "src/tests/errors/try_catch_errors.byt"
+    "src/tests/errors/try_catch_errors.expected")
+
+bytevite_error_test(err_try_catch_parse
+    "src/tests/errors/try_catch_parse.byt"
+    "src/tests/errors/try_catch_parse.expected")
+
+add_test(NAME native_narrow_warns
+    COMMAND ${BYTELET_CLI_NAME} build ${CMAKE_CURRENT_SOURCE_DIR}/src/tests/narrow/native_narrow.byt --emit-ir
+)
+set_tests_properties(native_narrow_warns PROPERTIES
+    PASS_REGULAR_EXPRESSION "native fn 'twiceNarrow': the C\\+\\+ header uses 'int'"
+    FAIL_REGULAR_EXPRESSION "error"
     ENVIRONMENT "${BYTELET_TEST_ENV}")

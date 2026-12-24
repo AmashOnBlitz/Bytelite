@@ -1,0 +1,5 @@
+fn main() -> Int
+{
+    try { }
+    return 0;
+}

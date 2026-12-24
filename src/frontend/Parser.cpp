@@ -415,6 +415,12 @@ StatementPointer Parser::Statement()
 	else if (Check(TokenType::KwContinue))
 		result = ParseContinue();
 
+        else if (Check(TokenType::KwTry))
+                result = ParseTry();
+
+        else if (Check(TokenType::KwThrow))
+                result = ParseThrow();
+
 	else if (Check(TokenType::KwFor))
 		result = ParseFor();
 
@@ -592,6 +598,68 @@ StatementPointer Parser::ParseContinue()
 		kw.line,
 		kw.column
 	);
+}
+
+StatementPointer Parser::ParseTry()
+{
+        const Token kw = Advance();
+        if (!Check(TokenType::LBrace))
+                Fail(Current(), "expected '{' after 'try'");
+        StatementPointer tryBody = ParseBlock();
+
+        std::vector<CatchClause> catches;
+        while (Check(TokenType::KwCatch)) {
+                const Token catchKw = Advance();
+                Expect(TokenType::LParen, "expected '(' after 'catch'");
+
+                const Token name = Expect(TokenType::Identifier, "expected an exception variable name after 'catch ('");
+                std::string typeName;
+                if (MatchAny({ TokenType::Colon }))
+                        typeName = ParseType(false);
+                Expect(TokenType::RParen, "expected ')' after catch variable");
+
+                if (!Check(TokenType::LBrace))
+                        Fail(Current(), "expected '{' after catch clause");
+                StatementPointer body = ParseBlock();
+
+                CatchClause clause;
+                clause.name = std::string(name.lexeme);
+                clause.typeName = typeName;
+                clause.body = std::move(body);
+                clause.line = catchKw.line;
+                clause.column = catchKw.column;
+                catches.push_back(std::move(clause));
+        }
+
+        if (catches.empty())
+                Fail(kw, "'try' needs at least one 'catch (e: Type)' clause");
+
+        StatementPointer finallyBody;
+        if (MatchAny({ TokenType::KwFinally })) {
+                if (!Check(TokenType::LBrace))
+                        Fail(Current(), "expected '{' after 'finally'");
+                finallyBody = ParseBlock();
+        }
+
+        return std::make_unique<TryStatement>(
+                std::move(tryBody),
+                std::move(catches),
+                std::move(finallyBody),
+                kw.line,
+                kw.column
+        );
+}
+
+StatementPointer Parser::ParseThrow()
+{
+        const Token kw = Advance();
+        ExpressionPointer value = Expression();
+        ExpectSemicolon("expected ';' after throw");
+        return std::make_unique<ThrowStatement>(
+                std::move(value),
+                kw.line,
+                kw.column
+        );
 }
 
 StatementPointer Parser::ParseFunction()
@@ -900,6 +968,10 @@ void Parser::Synchronize()
                          Check(TokenType::KwEnum) ||
 			 Check(TokenType::KwImport) ||
 			 Check(TokenType::KwPrivate) ||
+                         Check(TokenType::KwTry) ||
+                         Check(TokenType::KwCatch) ||
+                         Check(TokenType::KwFinally) ||
+                         Check(TokenType::KwThrow) ||
 			 Check(TokenType::KwContinue)))
 		{
 			return;

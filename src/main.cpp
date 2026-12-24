@@ -1,4 +1,4 @@
-﻿#include <iostream>
+#include <iostream>
 #include <string_view>
 #include "BuildInfo.h"
 #include <filesystem>

@@ -111,6 +111,8 @@ private:
 	void EmitFor(const ForStatement& stmt);
 	void EmitForRange(const ForRange& stmt);
 	void EmitReturn(const ReturnStatement& stmt);
+        void EmitTry(const TryStatement& stmt);
+        void EmitThrow(const ThrowStatement& stmt);
 
 	llvm::Value* Expr(const Expression& expr);
 	llvm::Value* EmitConstant(const NativeConstant& constant, int line, int column);
@@ -169,6 +171,8 @@ private:
 		int line
 	);
 	void GuardPanic(llvm::Value* condition, const std::string& message, int line);
+        llvm::CallInst* SetjmpCall(llvm::Value* buffer);
+        void EmitExitUnwind(std::size_t base);
 
 private:
 	TypeTable& mTypes;
@@ -189,6 +193,12 @@ private:
 	std::map<const Type*, llvm::StructType*> mStructs;
 	std::map<const Type*, std::vector<unsigned>> mStructFieldIndexMap;
 	std::vector<LoopTargets> mLoops;
+        std::vector<std::size_t> mLoopTryBase;
 	std::map<const Type*, llvm::Function*> mCopies;
+        struct ThrowFrame {
+                llvm::BasicBlock* catchDispatch;
+                const Statement* finallyBody = nullptr;
+        };
+        std::vector<ThrowFrame> mThrows;
 };
 #endif // !CODEGEN_H

@@ -1,4 +1,4 @@
-﻿#include "FunctionTable.h"
+#include "FunctionTable.h"
 
 namespace {
 

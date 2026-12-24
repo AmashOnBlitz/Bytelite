@@ -1,4 +1,4 @@
-﻿#ifndef FUNCTIONTABLE_H
+#ifndef FUNCTIONTABLE_H
 #define FUNCTIONTABLE_H
 #include <deque>
 #include <map>

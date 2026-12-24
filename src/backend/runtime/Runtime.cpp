@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <setjmp.h>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -29,15 +30,36 @@ namespace {
 		return MakeString(std::string(view));
 	}
 
+	struct JumpFrame {
+		void* value;
+		jmp_buf buffer;
+	};
+
+	const int MAX_JUMP_FRAMES = 64;
+	JumpFrame gFrames[MAX_JUMP_FRAMES];
+	int gFrameCount = 0;
+
+	BlException gException;
+	BlException* gActive = nullptr;
 }
 
 extern "C" {
 
 	int bl_line = 0;
+	BlException* bl_active_exception = nullptr;
 
 	[[noreturn]] void bl_panic(const char* message, int line)
 	{
 		std::cout.flush();
+		if (gFrameCount > 0) {
+			gException.value = MakeString(std::string(message));
+			gException.kind = "String";
+			gException.line = line;
+			gException.isPanic = true;
+			gActive = &gException;
+			bl_active_exception = &gException;
+			longjmp(gFrames[gFrameCount - 1].buffer, 1);
+		}
 		std::cerr << "runtime error: " << message << " (line " << line << ")\n";
 		std::exit(70);
 	}
@@ -387,6 +409,99 @@ extern "C" {
 
 		*out = value;
 		return true;
+	}
+
+	void* bl_push_jump()
+	{
+		if (gFrameCount >= MAX_JUMP_FRAMES)
+			bl_panic("try statements are nested too deeply", bl_line);
+		gFrameCount++;
+		return &gFrames[gFrameCount - 1].buffer;
+	}
+
+	void bl_pop_frames(long long count)
+	{
+		gFrameCount -= static_cast<int>(count);
+		if (gFrameCount < 0)
+			gFrameCount = 0;
+	}
+
+	[[noreturn]] void bl_throw_string(void* value, const char* kind)
+	{
+		std::cout.flush();
+		gException.value = value;
+		gException.kind = kind;
+		gException.line = bl_line;
+		gException.isPanic = false;
+		gActive = &gException;
+		bl_active_exception = &gException;
+		if (gFrameCount == 0) {
+			std::cerr << "uncaught exception: " << View(static_cast<BlString*>(value)) << "\n";
+			std::exit(70);
+		}
+		longjmp(gFrames[gFrameCount - 1].buffer, 1);
+	}
+
+	[[noreturn]] void bl_throw_boxed(void* value, const char* kind)
+	{
+		std::cout.flush();
+		gException.value = value;
+		gException.kind = kind;
+		gException.line = bl_line;
+		gException.isPanic = false;
+		gActive = &gException;
+		bl_active_exception = &gException;
+		if (gFrameCount == 0) {
+			std::cerr << "uncaught exception\n";
+			std::exit(70);
+		}
+		longjmp(gFrames[gFrameCount - 1].buffer, 1);
+	}
+
+	[[noreturn]] void bl_rethrow()
+	{
+		std::cout.flush();
+		if (gFrameCount == 0) {
+			if (gActive && gActive->kind[0] == 'S' && std::strcmp(gActive->kind, "String") == 0) {
+				std::cerr << "uncaught exception: " << View(static_cast<BlString*>(gActive->value)) << "\n";
+			}
+			else {
+				std::cerr << "uncaught exception\n";
+			}
+			std::exit(70);
+		}
+		longjmp(gFrames[gFrameCount - 1].buffer, 1);
+	}
+
+	void* bl_current_exception()
+	{
+		return gActive ? gActive->value : nullptr;
+	}
+
+	BlString* bl_exception_text()
+	{
+		if (!gActive)
+			return MakeString("");
+		if (gActive->isPanic)
+			return MakeString("runtime error: " + std::string(View(static_cast<BlString*>(gActive->value))));
+		if (std::strcmp(gActive->kind, "String") == 0)
+			return static_cast<BlString*>(gActive->value);
+		return MakeString(std::string(gActive->kind) + " exception");
+	}
+
+	bool bl_exception_matches(const char* kind)
+	{
+		if (!gActive)
+			return false;
+		if (kind == nullptr || kind[0] == '\0')
+			return true;
+		return std::strcmp(gActive->kind, kind) == 0;
+	}
+
+	void bl_clear_exception()
+	{
+		gActive = nullptr;
+		bl_active_exception = nullptr;
 	}
 
 }

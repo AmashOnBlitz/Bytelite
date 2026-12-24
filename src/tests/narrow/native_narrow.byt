@@ -1,0 +1,10 @@
+import cpp "narrow.h";
+native fn twiceNarrow(a: Int) -> Int;
+native fn mixNarrow(a: Float, b: Int) -> Float;
+native fn wideOk(a: Int) -> Int;
+
+fn main() -> Int
+{
+    print("${twiceNarrow(3)}");
+    return 0;
+}

@@ -1,0 +1,1 @@
+4:5 catch type 'Int' is not an exception; an exception is a String or a Class
