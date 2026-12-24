@@ -1,4 +1,4 @@
-﻿#ifndef SEMANTICANALYZER_H
+#ifndef SEMANTICANALYZER_H
 #define SEMANTICANALYZER_H
 #include <map>
 #include <memory>
@@ -51,6 +51,9 @@ private:
 	void EnterFile(const Statement& stmt);
 	std::string FrozenArray(const Expression* value);
 	bool IsBorderType(const Type* type) const;
+        bool IsNativeStructType(const Type* type) const;
+        bool IsNativeEnumType(const Type* type) const;
+        bool IsNativeStructField(const Type* type) const;
 	std::string JoinCppHeaders() const;
 	bool IsError(const Type* type) const {
 		return type == mTypes.Error();
@@ -66,6 +69,7 @@ private:
 	std::vector<std::string> LibraryNames() const;
 
 	void DeclareImports(std::vector<StatementPointer>& program);
+        void DeclareEnums(std::vector<StatementPointer>& program);
 	void DeclareTypes(std::vector<StatementPointer>& program);
 	void DeclareFields();
 	void DeclareFunctions(std::vector<StatementPointer>& program);
@@ -184,12 +188,14 @@ private:
 	const Type* CheckIndex(IndexExpr& index);
 	const Type* CheckArray(ArrayExpr& array, const Type* expected);
 	const Type* CheckMember(MemberExpr& member);
+        const Type* TryEnumValue(ExpressionPointer& slot, MemberExpr& member);
 	const Type* CheckCast(CastExpr& cast);
 	const Type* CheckInterpolated(InterpolatedExpr& interp);
 	const Type* CheckTernary(TernaryExpr& ternary);
 	const Type* CheckNullCoalesce(class NullCoalesceExpr& nc);
 	const Type* CheckNullAwareMember(class NullAwareMemberExpr& nam);
 	const Type* CheckStructLiteral(class StructLiteralExpr& sl);
+        const Type* CheckEnumValue(class EnumValueExpr& value);
 	const Type* CheckTypeExpr(TypeExpr& expr);
 
 	std::string UnknownTypeText(const std::string& name);

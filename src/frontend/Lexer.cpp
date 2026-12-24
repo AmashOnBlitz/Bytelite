@@ -43,6 +43,7 @@ static const std::unordered_map<std::string_view, TokenType> KEYWORDS = {
 	{ "as",       TokenType::KwAs },
 	{ "Struct",   TokenType::KwStruct },
 	{ "Class",    TokenType::KwClass },
+        { "Enum",     TokenType::KwEnum },
 	{ "self",     TokenType::KwSelf },
 	{ "operator", TokenType::KwOperator },
 	{ "private",  TokenType::KwPrivate },

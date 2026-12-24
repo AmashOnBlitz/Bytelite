@@ -45,9 +45,11 @@ public:
 	const Type* NullableOf(const Type* element);
 
 	const Type* DeclareUser(const std::string& name, bool isClass);
+        const Type* DeclareEnum(const std::string& name, bool isNative);
 	const Type* Find(const std::string& name);
 
 	const Type* DeclareNative(const std::string& name, bool isClass);
+        const Type* DeclareNativeEnum(const std::string& name);
 	void AddField(
 		const Type* owner,
 		const std::string& name,
@@ -55,6 +57,7 @@ public:
 		bool isMutable,
 		bool isPrivate = false
 	);
+        void AddEnumValue(const Type* owner, const std::string& name, long long value);
 
 private:
 	Type* Make(TypeKind kind, const std::string& name);

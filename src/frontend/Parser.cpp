@@ -287,10 +287,11 @@ ExpressionPointer Parser::Primary() {
 	case TokenType::KwString:
 	case TokenType::KwVoid:
 	case TokenType::KwStruct:
-	case TokenType::KwClass: {
+        case TokenType::KwClass:
+        case TokenType::KwEnum: {
 		Advance();
 		std::string typeName = std::string(t.lexeme);
-		const bool canBeArray = t.type != TokenType::KwStruct && t.type != TokenType::KwClass;
+                const bool canBeArray = t.type != TokenType::KwStruct && t.type != TokenType::KwClass && t.type != TokenType::KwEnum;
 		while (canBeArray && Check(TokenType::LBracket) && CheckAhead(1, TokenType::RBracket)) {
 			Advance();
 			Advance();
@@ -419,6 +420,9 @@ StatementPointer Parser::Statement()
 
 	else if (Check(TokenType::KwStruct) || Check(TokenType::KwClass))
 		Fail(Current(), "structs and classes can only be declared at the top level");
+
+        else if (Check(TokenType::KwEnum))
+                Fail(Current(), "enums can only be declared at the top level");
 
 	else if (Check(TokenType::KwImport))
 		Fail(Current(), "imports can only appear at the top level");
@@ -832,8 +836,22 @@ std::vector<StatementPointer> Parser::ParseProgram() {
 		const int startDepth = mDepth;
 		const int startBlock = mBlockDepth;
 		try {
-			if (Check(TokenType::KwFn) || Check(TokenType::KwNative))
+                        if (Check(TokenType::KwFn))
+                                program.push_back(ParseFunction());
+                        else if (Check(TokenType::KwNative)) {
+                                if (CheckAhead(1, TokenType::KwFn))
 				program.push_back(ParseFunction());
+                                else if (CheckAhead(1, TokenType::KwEnum))
+                                        program.push_back(ParseEnumDecl());
+                                else if (CheckAhead(1, TokenType::KwStruct))
+                                        program.push_back(ParseTypeDecl());
+                                else if (CheckAhead(1, TokenType::KwClass))
+                                        Fail(Current(), "a native Class is not supported yet; use a native Struct");
+                                else
+                                        Fail(Current(), "expected 'fn', 'Enum' or 'Struct' after 'native'");
+                        }
+                        else if (Check(TokenType::KwEnum))
+                                program.push_back(ParseEnumDecl());
 			else if (Check(TokenType::KwStruct) || Check(TokenType::KwClass))
 				program.push_back(ParseTypeDecl());
 			else if (Check(TokenType::KwImport))
@@ -879,6 +897,7 @@ void Parser::Synchronize()
 			 Check(TokenType::KwNative) ||
 			 Check(TokenType::KwStruct) ||
 			 Check(TokenType::KwClass) ||
+                         Check(TokenType::KwEnum) ||
 			 Check(TokenType::KwImport) ||
 			 Check(TokenType::KwPrivate) ||
 			 Check(TokenType::KwContinue)))
@@ -986,8 +1005,15 @@ bool Parser::IsGenericCallAhead() const
 
 StatementPointer Parser::ParseTypeDecl()
 {
+        bool isNative = false;
+        if (Check(TokenType::KwNative)) {
+                Advance();
+                isNative = true;
+        }
 	const Token kw = Advance();
 	const bool isClass = (kw.type == TokenType::KwClass);
+        if (isNative && isClass)
+                Fail(kw, "a native Class is not supported yet; use a native Struct");
 	const Token name = Expect(TokenType::Identifier, "expected a type name");
 	Expect(TokenType::LBrace, "expected '{' after type name");
 	mBlockDepth++;
@@ -1023,7 +1049,7 @@ StatementPointer Parser::ParseTypeDecl()
 	}
 	Expect(TokenType::RBrace, "expected '}' to close type body");
 	mBlockDepth--;
-	return std::make_unique<TypeDeclStatement>(
+        auto decl = std::make_unique<TypeDeclStatement>(
 		isClass,
 		std::string(name.lexeme),
 		std::move(fields),
@@ -1031,6 +1057,67 @@ StatementPointer Parser::ParseTypeDecl()
 		kw.line,
 		kw.column
 	);
+        decl->isNative = isNative;
+        return decl;
+}
+
+StatementPointer Parser::ParseEnumDecl()
+{
+        bool isNative = false;
+        if (Check(TokenType::KwNative)) {
+                Advance();
+                isNative = true;
+        }
+        const Token kw = Advance();
+        const Token name = Expect(TokenType::Identifier, "expected an enum name");
+        Expect(TokenType::LBrace, "expected '{' after enum name");
+        mBlockDepth++;
+
+        std::vector<EnumMember> members;
+        while (!Check(TokenType::RBrace) && !AtEnd()) {
+                const std::size_t startPos = mPos;
+                const int startDepth = mDepth;
+                const int startBlock = mBlockDepth;
+                try {
+                        const Token member = Expect(TokenType::Identifier, "expected an enum value name");
+                        bool hasValue = false;
+                        long long value = 0;
+                        if (MatchAny({ TokenType::Equal })) {
+                                hasValue = true;
+                                value = ParseEnumValue();
+                        }
+                        ExpectSemicolon("expected ';' after enum value");
+                        members.push_back({ std::string(member.lexeme), hasValue, value, member.line, member.column });
+                }
+                catch (const ParseFailure&) {
+                        Recover(startPos, startDepth, startBlock);
+                }
+        }
+        Expect(TokenType::RBrace, "expected '}' to close enum body");
+        mBlockDepth--;
+        return std::make_unique<EnumDeclStatement>(
+                isNative,
+                std::string(name.lexeme),
+                std::move(members),
+                kw.line,
+                kw.column
+        );
+}
+
+long long Parser::ParseEnumValue()
+{
+        const Token at = Current();
+        ExpressionPointer expr = Expression();
+        bool negative = false;
+        const ::Expression* inner = expr.get();
+        if (auto* unary = dynamic_cast<const UnaryExpr*>(inner)) {
+                if (unary->op != "-") Fail(at, "an enum value must be an Int literal");
+                negative = true;
+                inner = unary->operand.get();
+        }
+        const auto* number = dynamic_cast<const IntExpr*>(inner);
+        if (!number) Fail(at, "an enum value must be an Int literal");
+        return negative ? -number->value : number->value;
 }
 
 StatementPointer Parser::ParseImport()

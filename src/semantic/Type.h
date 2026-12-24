@@ -14,6 +14,7 @@ enum class TypeKind {
 	Array,
 	Struct,
 	Class,
+        Enum,
 	Function,
 	Null,
 	Nullable
@@ -28,6 +29,11 @@ struct FieldInfo {
 	bool isPrivate = false;
 };
 
+struct EnumInfo {
+        std::string name;
+        long long value;
+};
+
 class Type {
 public:
 	TypeKind kind;
@@ -36,6 +42,7 @@ public:
 	std::vector<const Type*> params;
 	const Type* returnType = nullptr;
 	std::vector<FieldInfo> fields;
+        std::vector<EnumInfo> enumValues;
 	bool isNative = false;
 
 	Type(TypeKind k, std::string n) : kind(k), name(std::move(n)) {

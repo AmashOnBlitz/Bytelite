@@ -61,6 +61,8 @@ private:
 	ExpressionPointer Cast();
 	ExpressionPointer ParseInterpolated();
 	StatementPointer ParseTypeDecl();
+        StatementPointer ParseEnumDecl();
+        long long ParseEnumValue();
 	StatementPointer ParseImport();
 	std::string ParseOperatorName();
 	std::string ParseType(bool allowVoid);

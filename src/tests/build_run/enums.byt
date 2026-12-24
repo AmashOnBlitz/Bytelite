@@ -1,0 +1,71 @@
+Enum Color
+{
+        Red;
+        Green;
+        Blue;
+}
+
+Enum Level
+{
+        Low = 1;
+        Medium;
+        High = 10;
+        Top;
+}
+
+Enum Direction
+{
+        North;
+        East;
+        South;
+        West;
+}
+
+Struct Pixel
+{
+        var shade: Color;
+        var level: Level;
+}
+
+fn describe(c: Color) -> String
+{
+        if (c == Color.Red) { return "warm"; }
+        return "cool";
+}
+
+fn score(l: Level) -> Int
+{
+        return l as Int;
+}
+
+fn main() -> Int
+{
+        var c = Color.Green;
+        let favourite = Color.Red;
+        print(c == Color.Green);
+        print(c != Color.Red);
+        print(c == favourite);
+        print(c < Color.Blue);
+        print(c >= Color.Blue);
+        print(c as Int);
+        print(1 as Level as Int);
+        print(score(Level.Medium));
+        print(score(Level.Top));
+        print("${c}");
+        print("${Level.High}");
+        print(describe(Color.Red));
+        print(describe(Color.Blue));
+        var arr = [Color.Red, Color.Blue];
+        print(arr[1] == Color.Blue);
+        print(arr.length());
+        var p = Pixel(Color.Blue, Level.Top);
+        print(p.shade as Int);
+        print(p.level as Int);
+        p.shade = Color.Green;
+        print("${p.shade}");
+        var d: Direction? = null;
+        print(d == null);
+        d = Direction.West;
+        print((d as Direction) == Direction.West);
+        return 0;
+}

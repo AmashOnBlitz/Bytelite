@@ -1,0 +1,41 @@
+Enum Color
+{
+	Red;
+	Green;
+}
+
+Enum Flags
+{
+	A;
+	B = 1;
+	A;
+}
+
+Enum Plain
+{
+	One;
+	Two;
+}
+
+import cpp "enums_errors.h";
+
+native Struct Box
+{
+	var flag: Bool;
+	var tag: Plain;
+}
+
+native fn take(p: Plain) -> Int;
+native fn give() -> Plain;
+
+fn Color() -> Int { return 0; }
+
+fn main() -> Int
+{
+	var c = Color.Gren;
+	print(Color.Green);
+	var x: Int = Color.Red as String;
+	Color.Green = 3;
+	c++;
+	return 0;
+}

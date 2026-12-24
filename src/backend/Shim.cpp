@@ -18,6 +18,10 @@ namespace {
 			return "bool";
 		if (type == types.String())
 			return isParam ? "const BlString*" : "BlString*";
+		if (type->kind == TypeKind::Enum && type->isNative)
+			return "long long";
+		if (type->kind == TypeKind::Struct && type->isNative)
+			return "Bl" + type->name + "*";
 		return "";
 	}
 
@@ -32,6 +36,25 @@ namespace {
 		if (type == types.String())
 			return "std::string";
 		return "";
+	}
+
+	std::string BlSlotType(const Type* field, TypeTable& types)
+	{
+		if (field == types.Float())
+			return "double";
+		if (field == types.String())
+			return "BlString*";
+		return "long long";
+	}
+
+	bool IsNativeStruct(const Type* type)
+	{
+		return type->kind == TypeKind::Struct && type->isNative;
+	}
+
+	bool IsNativeEnum(const Type* type)
+	{
+		return type->kind == TypeKind::Enum && type->isNative;
 	}
 
 	std::string Trim(const std::string& text)
@@ -68,6 +91,66 @@ namespace {
 		out << ")";
 	}
 
+	void CollectMirrors(const Type* type, std::vector<const Type*>& order, std::set<const Type*>& seen)
+	{
+		if (!IsNativeStruct(type) || seen.count(type))
+			return;
+		seen.insert(type);
+		order.push_back(type);
+	}
+
+	std::string EmitMirror(const Type* type, TypeTable& types)
+	{
+		std::ostringstream text;
+		text << "struct Bl" << type->name << " {\n";
+		for (const FieldInfo& field : type->fields)
+			text << "\t" << BlSlotType(field.type, types) << " " << field.name << ";\n";
+		text << "};\n";
+		return text.str();
+	}
+
+	std::string BuildArgument(const Type* param, const std::string& name, TypeTable& types)
+	{
+		if (param == types.String())
+			return "ToStd(" + name + ")";
+		if (IsNativeEnum(param))
+			return "static_cast<" + param->name + ">(" + name + ")";
+		if (IsNativeStruct(param))
+			return name + "v";
+		return name;
+	}
+
+	void EmitStructSetup(const Type* param, const std::string& name, std::ostringstream& body, TypeTable& types)
+	{
+		body << "\t\t" << param->name << " " << name << "v;\n";
+		for (const FieldInfo& field : param->fields) {
+			if (field.type == types.String())
+				body << "\t\t" << name << "v." << field.name << " = ToStd(" << name << "->" << field.name << ");\n";
+			else if (IsNativeEnum(field.type))
+				body << "\t\t" << name << "v." << field.name
+				<< " = static_cast<" << field.type->name << ">(" << name << "->" << field.name << ");\n";
+			else
+				body << "\t\t" << name << "v." << field.name << " = " << name << "->" << field.name << ";\n";
+		}
+	}
+
+	std::string EmitStructReturn(const Type* result, const std::string& call, TypeTable& types)
+	{
+		std::ostringstream body;
+		body << "\t\t" << result->name << " r = " << call << ";\n";
+		body << "\t\tBl" << result->name << "* out = new Bl" << result->name << ";\n";
+		for (const FieldInfo& field : result->fields) {
+			if (field.type == types.String())
+				body << "\t\tout->" << field.name << " = MakeString(r." << field.name << ");\n";
+			else if (IsNativeEnum(field.type))
+				body << "\t\tout->" << field.name
+				<< " = static_cast<long long>(r." << field.name << ");\n";
+			else
+				body << "\t\tout->" << field.name << " = r." << field.name << ";\n";
+		}
+		body << "\t\treturn out;\n";
+		return body.str();
+	}
 }
 
 bool GenerateShim(
@@ -86,6 +169,8 @@ bool GenerateShim(
 	}
 
 	std::set<std::string> headers;
+	std::vector<const Type*> mirrorOrder;
+	std::set<const Type*> mirrorSeen;
 	std::ostringstream decls;
 	std::ostringstream bodies;
 
@@ -103,13 +188,17 @@ bool GenerateShim(
 
 		std::vector<std::pair<std::string, std::string>> params;
 		std::ostringstream arguments;
+		std::ostringstream setup;
 		for (std::size_t i = 0; i < native.params.size(); i++) {
 			const std::string type = CType(native.params[i], types, true);
 			supported = supported && !type.empty();
 			const std::string name = "a" + std::to_string(i);
 			params.emplace_back(type, name);
-			arguments << (i ? ", " : "")
-				<< (native.params[i] == types.String() ? "ToStd(" + name + ")" : name);
+			if (IsNativeStruct(native.params[i])) {
+				CollectMirrors(native.params[i], mirrorOrder, mirrorSeen);
+				EmitStructSetup(native.params[i], name, setup, types);
+			}
+			arguments << (i ? ", " : "") << BuildArgument(native.params[i], name, types);
 		}
 
 		std::string templateText;
@@ -120,6 +209,9 @@ bool GenerateShim(
 		}
 		if (!templateText.empty())
 			templateText = "<" + templateText + ">";
+
+		if (IsNativeStruct(native.returnType))
+			CollectMirrors(native.returnType, mirrorOrder, mirrorSeen);
 
 		if (!supported) {
 			error = "'" + native.library + "." + native.name + "' uses a type that cannot cross the native boundary yet";
@@ -136,13 +228,17 @@ bool GenerateShim(
 
 		EmitSignature(bodies, result, mangledName, params);
 		bodies << "\n{\n"
-			<< "\ttry {\n\t\t";
+			<< "\ttry {\n" << setup.str();
 		if (native.returnType == types.Void())
-			bodies << call << ";\n";
+			bodies << "\t\t" << call << ";\n";
 		else if (native.returnType == types.String())
-			bodies << "return MakeString(" << call << ");\n";
+			bodies << "\t\treturn MakeString(" << call << ");\n";
+		else if (IsNativeEnum(native.returnType))
+			bodies << "\t\treturn static_cast<long long>(" << call << ");\n";
+		else if (IsNativeStruct(native.returnType))
+			bodies << EmitStructReturn(native.returnType, call, types);
 		else
-			bodies << "return " << call << ";\n";
+			bodies << "\t\treturn " << call << ";\n";
 		bodies << "\t}\n\tcatch (const NativeError& error) {\n"
 			<< "\t\tbl_native_panic(error.message.c_str());\n\t}\n"
 			<< "\tcatch (const std::exception& error) {\n"
@@ -150,6 +246,10 @@ bool GenerateShim(
 			<< "\tcatch (...) {\n"
 			<< "\t\tbl_native_panic(\"unknown C++ exception in a native function\");\n\t}\n}\n\n";
 	}
+
+	std::ostringstream mirrors;
+	for (const Type* type : mirrorOrder)
+		mirrors << EmitMirror(type, types);
 
 	std::ostringstream text;
 	text << "// Generated by Bytevite. Do not edit.\n";
@@ -160,6 +260,8 @@ bool GenerateShim(
 	for (const std::string& header : headers)
 		text << "#include " << header << "\n";
 	text << "\n";
+	if (!mirrorOrder.empty())
+		text << mirrors.str() << "\n";
 	text << "extern \"C\" {\n";
 	text << decls.str();
 	text << "}\n\n";

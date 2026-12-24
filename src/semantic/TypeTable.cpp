@@ -80,6 +80,16 @@ const Type* TypeTable::DeclareUser(const std::string& name, bool isClass)
 	);
 }
 
+const Type* TypeTable::DeclareEnum(const std::string& name, bool isNative)
+{
+        if (mByName.contains(name))
+                return nullptr;
+
+        Type* created = Make(TypeKind::Enum, name);
+        created->isNative = isNative;
+        return created;
+}
+
 const Type* TypeTable::Find(const std::string& name)
 {
 	if (name.size() >= 2 &&
@@ -120,6 +130,12 @@ const Type* TypeTable::DeclareNative(const std::string& name, bool isClass)
 	return type;
 }
 
+const Type* TypeTable::DeclareNativeEnum(const std::string& name)
+{
+        const Type* created = DeclareEnum(name, true);
+        return created;
+}
+
 void TypeTable::AddField(
 	const Type* owner,
 	const std::string& name,
@@ -135,4 +151,9 @@ void TypeTable::AddField(
 		isMutable,
 		isPrivate
 	});
+}
+void TypeTable::AddEnumValue(const Type* owner, const std::string& name, long long value)
+{
+        Type* type = mByName.at(owner->name);
+        type->enumValues.push_back({ name, value });
 }

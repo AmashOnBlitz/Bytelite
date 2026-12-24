@@ -1,0 +1,11 @@
+11:2 Enum 'Flags' declares the value 'A' twice
+24:2 native Struct 'Box': field 'flag' is Bool, but a native Struct only takes Int, Float, String and native Enum fields
+25:2 native Struct 'Box': field 'tag' is Plain, but a native Struct only takes Int, Float, String and native Enum fields
+28:8 native fn 'take': parameter 'p' is Plain, but only Int, Float, Bool, String, native Enum and native Struct can cross into C++
+29:8 native fn 'give' returns Plain, but only Void, Int, Float, Bool, String, native Enum and native Struct can cross into C++
+31:1 'Color' is already the name of a type
+31:28 this function returns Void, but you wrote 'return <value>'
+35:10 Enum 'Color' has no value 'Gren'; did you mean 'Green'?
+36:2 no overload of 'print' matches (Color); candidates: prelude.print(Int), prelude.print(Float), prelude.print(Bool), prelude.print(String), prelude.print()
+37:25 cannot cast Color to String; use "${x}" or toString(x) to turn it into text
+38:16 cannot assign a Int to a Color variable

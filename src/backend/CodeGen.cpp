@@ -95,6 +95,8 @@ llvm::Type* CodeGen::LowerType(const Type* type, int line, int column)
 		return mBuilder.getPtrTy();
 	if (type == mTypes.Null())
 		return mBuilder.getInt8Ty();
+        if (type->kind == TypeKind::Enum)
+                return mBuilder.getInt64Ty();
 	if (type->kind == TypeKind::Nullable) {
 		const Type* underlying = type->GetUnderlying();
 		llvm::Type* valueType = LowerType(underlying, line, column);
@@ -114,12 +116,21 @@ llvm::Type* CodeGen::LowerType(const Type* type, int line, int column)
 	Unsupported(line, column, "the type '" + type->name + "'");
 }
 
+llvm::Type* CodeGen::BorderType(const Type* type, int line, int column)
+{
+        if (type->kind == TypeKind::Struct && type->isNative) {
+                StructFor(type, line, column);
+                return mBuilder.getPtrTy();
+        }
+        return LowerType(type, line, column);
+}
+
 llvm::StructType* CodeGen::StructFor(const Type* type, int line, int column)
 {
 	auto found = mStructs.find(type);
 	if (found != mStructs.end())
 		return found->second;
-	if (type->isNative)
+        if (type->isNative && type->kind == TypeKind::Class)
 		Unsupported(line, column, "native types");
 
 	llvm::StructType* created = llvm::StructType::create(mContext, type->name);
@@ -614,12 +625,14 @@ llvm::Function* CodeGen::FunctionFor(const FunctionSymbol& symbol, int line, int
 	if (llvm::Function* existing = mModule->getFunction(symbol.mangled))
 		return existing;
 
+        const bool isNative = symbol.native != nullptr;
 	std::vector<llvm::Type*> params;
 	for (const Type* param : symbol.params)
-		params.push_back(LowerType(param, line, column));
-	llvm::Type* result = LowerType(symbol.returnType, line, column);
+                params.push_back(isNative ? BorderType(param, line, column) : LowerType(param, line, column));
+        llvm::Type* result = isNative
+                ? BorderType(symbol.returnType, line, column)
+                : LowerType(symbol.returnType, line, column);
 
-	const bool isNative = symbol.native != nullptr;
 	auto* type = llvm::FunctionType::get(result, params, false);
 	auto* function = llvm::Function::Create(
 		type,
@@ -1242,6 +1255,9 @@ llvm::Value* CodeGen::Expr(const Expression& expr)
 		return EmitMember(*member);
 	}
 
+        if (auto* enumValue = dynamic_cast<const EnumValueExpr*>(&expr))
+                return mBuilder.getInt64(static_cast<std::uint64_t>(enumValue->value));
+
 	if (auto* unary = dynamic_cast<const UnaryExpr*>(&expr))
 		return EmitUnary(*unary);
 
@@ -1657,11 +1673,24 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
 			Unsupported(call.line, call.column, "method call without a target object");
 		arguments.push_back(Expr(*member->object));
 	}
-	for (const auto& argument : call.args) {
-		arguments.push_back(Expr(*argument));
+        for (std::size_t i = 0; i < call.args.size(); i++) {
+                llvm::Value* argument = Expr(*call.args[i]);
+                const Type* paramType = call.target->params[call.target->isMethod ? i + 1 : i];
+                if (paramType->kind == TypeKind::Struct && paramType->isNative) {
+                        llvm::StructType* slotType = StructFor(paramType, call.line, call.column);
+                        llvm::AllocaInst* slot = EntryAlloca(slotType, "native.arg");
+                        mBuilder.CreateStore(argument, slot);
+                        argument = slot;
+                }
+                arguments.push_back(argument);
 	}
 
-	return mBuilder.CreateCall(callee, arguments);
+        llvm::Value* result = mBuilder.CreateCall(callee, arguments);
+        if (call.target->returnType->kind == TypeKind::Struct && call.target->returnType->isNative) {
+                llvm::StructType* slotType = StructFor(call.target->returnType, call.line, call.column);
+                result = mBuilder.CreateLoad(slotType, result);
+        }
+        return result;
 }
 
 llvm::Value* CodeGen::EmitCast(const CastExpr& cast)
@@ -1678,6 +1707,13 @@ llvm::Value* CodeGen::EmitCast(const CastExpr& cast)
 	if (from == mTypes.Null()) {
 		return ZeroValue(to, cast.line, cast.column);
 	}
+
+        if (from->kind == TypeKind::Nullable && to->kind == TypeKind::Enum)
+                return mBuilder.CreateExtractValue(value, 1);
+
+        if ((from->kind == TypeKind::Enum || to->kind == TypeKind::Enum)
+                && from->kind != TypeKind::Nullable && to->kind != TypeKind::Nullable)
+                return value;
 
 	auto convert = [&](llvm::Value* piece, const Type* source, const Type* target) -> llvm::Value* {
 		if (source == target)
@@ -1939,7 +1975,7 @@ llvm::Value* CodeGen::ValueText(
 			return mBuilder.CreateCall(FunctionFor(*converter, line, column), { value });
 		if (type == mTypes.String())
 			return value;
-		if (type == mTypes.Int())
+                if (type == mTypes.Int() || type->kind == TypeKind::Enum)
 			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Int", ptr, { mBuilder.getInt64Ty() }), { value });
 		if (type == mTypes.Float())
 			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Float", ptr, { mBuilder.getDoubleTy() }), { value });

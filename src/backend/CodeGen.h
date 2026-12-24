@@ -31,6 +31,7 @@ private:
 
 	[[noreturn]] void Unsupported(int line, int column, const std::string& what);
 	llvm::Type* LowerType(const Type* type, int line, int column);
+        llvm::Type* BorderType(const Type* type, int line, int column);
 	llvm::StructType* StructFor(const Type* type, int line, int column);
 	llvm::StructType* ArrayHeader();
 	llvm::Value* SizeOf(llvm::Type* type);

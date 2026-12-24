@@ -1,4 +1,4 @@
-﻿#include "SemanticAnalyzer.h"
+#include "SemanticAnalyzer.h"
 #include <algorithm>
 #include <filesystem>
 #include <cctype>
@@ -81,7 +81,8 @@ namespace {
 
 	bool IsCategoryName(const std::string& name)
 	{
-		return name == "Array" || name == "Nullable" || name == "Numeric";
+                return name == "Array" || name == "Nullable" || name == "Numeric"
+                        || name == "Struct" || name == "Class" || name == "Enum";
 	}
 
 	const int MAX_GENERIC_INSTANCES = 256;
@@ -221,6 +222,7 @@ void SemanticAnalyzer::Analyze(std::vector<StatementPointer>& program)
 	PushScope();
 
 	DeclareImports(program);
+        DeclareEnums(program);
 	DeclareTypes(program);
 	DeclareFields();
 	DeclareFunctions(program);
@@ -265,6 +267,40 @@ void SemanticAnalyzer::DeclareImports(std::vector<StatementPointer>& program)
 	}
 }
 
+void SemanticAnalyzer::DeclareEnums(std::vector<StatementPointer>& program)
+{
+        for (auto& statement : program) {
+                auto* decl = dynamic_cast<EnumDeclStatement*>(statement.get());
+                if (!decl) continue;
+                EnterFile(*decl);
+
+                if (decl->isNative && mCppHeaders.empty()) {
+                        Error(decl->line, decl->column,
+                                  "'native Enum " + decl->name + "' needs a C++ header to bind to; add import cpp \"header.h\"; at the top of the file");
+                        continue;
+                }
+
+                const Type* type = mTypes.DeclareEnum(decl->name, decl->isNative);
+                if (!type) {
+                        Error(decl->line, decl->column, "'" + decl->name + "' is already a type name");
+                        continue;
+                }
+
+                std::set<std::string> seen;
+                long long next = 0;
+                for (EnumMember& member : decl->members) {
+                        if (!seen.insert(member.name).second) {
+                                Error(member.line, member.column,
+                                          "Enum '" + decl->name + "' declares the value '" + member.name + "' twice");
+                                continue;
+                        }
+                        if (member.hasValue) next = member.value;
+                        mTypes.AddEnumValue(type, member.name, next);
+                        next++;
+                }
+        }
+}
+
 void SemanticAnalyzer::DeclareTypes(std::vector<StatementPointer>& program)
 {
 	for (auto& statement : program) {
@@ -272,7 +308,9 @@ void SemanticAnalyzer::DeclareTypes(std::vector<StatementPointer>& program)
 		if (!decl) continue;
 		EnterFile(*decl);
 
-		const Type* type = mTypes.DeclareUser(decl->name, decl->isClass);
+                const Type* type = decl->isNative
+                        ? mTypes.DeclareNative(decl->name, decl->isClass)
+                        : mTypes.DeclareUser(decl->name, decl->isClass);
 		if (!type) {
 			Error(decl->line, decl->column, "'" + decl->name + "' is already a type name");
 			continue;
@@ -297,6 +335,13 @@ void SemanticAnalyzer::DeclareFields()
 					  "'" + decl->name + "' already has a field called '" + field.name + "'");
 				continue;
 			}
+
+                        if (type->isNative && !IsNativeStructField(fieldType)) {
+                                Error(field.line, field.column,
+                                          "native Struct '" + decl->name + "': field '" + field.name + "' is " + fieldType->name
+                                          + ", but a native Struct only takes Int, Float, String and native Enum fields");
+                                continue;
+                        }
 
 			mTypes.AddField(type, field.name, fieldType, field.isMutable, field.isPrivate);
 		}
@@ -429,7 +474,7 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 	if (!ok) return;
 
 	const Type* sameName = mTypes.Find(function.name);
-	if (sameName && sameName->IsUserType()) {
+        if (sameName && (sameName->IsUserType() || sameName->kind == TypeKind::Enum)) {
 		Error(function.line, function.column,
 			  "'" + function.name + "' is already the name of a type");
 		return;
@@ -445,14 +490,14 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 			if (!IsBorderType(params[i])) {
 				Error(function.line, function.column,
 					  "native fn '" + function.name + "': parameter '" + function.params[i].name + "' is "
-					  + params[i]->name + ", but only Int, Float, Bool and String can cross into C++");
+                                          + params[i]->name + ", but only Int, Float, Bool, String, native Enum and native Struct can cross into C++");
 				return;
 			}
 		}
 		if (returnType != mTypes.Void() && !IsBorderType(returnType)) {
 			Error(function.line, function.column,
 				  "native fn '" + function.name + "' returns " + returnType->name
-				  + ", but only Void, Int, Float, Bool and String can cross into C++");
+                                  + ", but only Void, Int, Float, Bool, String, native Enum and native Struct can cross into C++");
 			return;
 		}
 	}
@@ -538,7 +583,7 @@ void SemanticAnalyzer::DeclareGeneric(FunctionStatement& function)
 	}
 
 	const Type* sameName = mTypes.Find(function.name);
-	if (sameName && sameName->IsUserType()) {
+        if (sameName && (sameName->IsUserType() || sameName->kind == TypeKind::Enum)) {
 		Error(function.line, function.column,
 			  "'" + function.name + "' is already the name of a type");
 		return;
@@ -913,10 +958,27 @@ std::string SemanticAnalyzer::GenericSignature(const FunctionStatement& generic)
 	return text + ")";
 }
 
+bool SemanticAnalyzer::IsNativeStructType(const Type* type) const
+{
+        return type->kind == TypeKind::Struct && type->isNative;
+}
+
+bool SemanticAnalyzer::IsNativeEnumType(const Type* type) const
+{
+        return type->kind == TypeKind::Enum && type->isNative;
+}
+
 bool SemanticAnalyzer::IsBorderType(const Type* type) const
 {
 	return type == mTypes.Int() || type == mTypes.Float()
-		|| type == mTypes.Bool() || type == mTypes.String();
+                || type == mTypes.Bool() || type == mTypes.String()
+                || IsNativeEnumType(type) || IsNativeStructType(type);
+}
+
+bool SemanticAnalyzer::IsNativeStructField(const Type* type) const
+{
+        return type == mTypes.Int() || type == mTypes.Float()
+                || type == mTypes.String() || IsNativeEnumType(type);
 }
 
 std::string SemanticAnalyzer::JoinCppHeaders() const
@@ -1689,6 +1751,7 @@ bool SemanticAnalyzer::CategoryHolds(const std::string& category, const Type* ty
 	if (category == "Numeric") return type->IsNumeric();
 	if (category == "Struct") return type->kind == TypeKind::Struct;
 	if (category == "Class") return type->kind == TypeKind::Class;
+        if (category == "Enum") return type->kind == TypeKind::Enum;
 	return false;
 }
 
@@ -1720,7 +1783,8 @@ bool SemanticAnalyzer::IsTypeTest(const Expression& expr)
 bool SemanticAnalyzer::ReadTypeOperand(const Expression& expr, TypeOperand& out)
 {
 	if (auto* literal = dynamic_cast<const TypeExpr*>(&expr)) {
-		if (literal->typeName == "Struct" || literal->typeName == "Class") {
+                if (literal->typeName == "Struct" || literal->typeName == "Class"
+                        || literal->typeName == "Enum") {
 			out.category = literal->typeName;
 			return true;
 		}
@@ -1907,8 +1971,14 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 		result = CheckIndex(*index);
 	else if (auto* array = dynamic_cast<ArrayExpr*>(&e))
 		result = CheckArray(*array, expected);
-	else if (auto* member = dynamic_cast<MemberExpr*>(&e))
+        else if (auto* member = dynamic_cast<MemberExpr*>(&e)) {
+                const Type* enumValue = TryEnumValue(slot, *member);
+                if (enumValue)
+                        return enumValue;
 		result = CheckMember(*member);
+        }
+        else if (auto* enumValue = dynamic_cast<EnumValueExpr*>(&e))
+                result = CheckEnumValue(*enumValue);
 	else if (auto* cast = dynamic_cast<CastExpr*>(&e))
 		result = CheckCast(*cast);
 	else if (auto* interp = dynamic_cast<InterpolatedExpr*>(&e))
@@ -1986,6 +2056,11 @@ const Type* SemanticAnalyzer::CheckIdent(IdentExpr& ident)
 			  "'" + ident.name + "' is a type, not a value; build one with " + ident.name + "(...)");
 		return mTypes.Error();
 	}
+        if (asType && asType->kind == TypeKind::Enum) {
+                Error(ident.line, ident.column,
+                          "'" + ident.name + "' is an enum type, not a value; write " + ident.name + ".ValueName");
+                return mTypes.Error();
+        }
 
 	std::vector<std::string> options;
 	for (Scope* scope = &Current(); scope != nullptr; scope = scope->Parent()) {
@@ -2058,10 +2133,12 @@ const Type* SemanticAnalyzer::BinaryResult(const std::string& op, const Type* le
 	if (op == "<" || op == "<=" || op == ">" || op == ">=") {
 		if (bothNumeric) return mTypes.Bool();
 		if (left == mTypes.String() && right == mTypes.String()) return mTypes.Bool();
+                if (left == right && left->kind == TypeKind::Enum) return mTypes.Bool();
 		return nullptr;
 	}
 	if (op == "==" || op == "!=") {
 		if (bothNumeric || sameBasic || eitherNull) return mTypes.Bool();
+                if (left == right && left->kind == TypeKind::Enum) return mTypes.Bool();
 		return nullptr;
 	}
 	return nullptr;
@@ -2979,6 +3056,35 @@ const Type* SemanticAnalyzer::CheckArray(ArrayExpr& array, const Type* expected)
 	return mTypes.ArrayOf(elementType);
 }
 
+const Type* SemanticAnalyzer::TryEnumValue(ExpressionPointer& slot, MemberExpr& member)
+{
+        auto* ident = dynamic_cast<IdentExpr*>(member.object.get());
+        if (!ident || Current().Lookup(ident->name))
+                return nullptr;
+
+        const Type* asEnum = mTypes.Find(ident->name);
+        if (!asEnum || asEnum->kind != TypeKind::Enum)
+                return nullptr;
+
+        for (const EnumInfo& info : asEnum->enumValues) {
+                if (info.name == member.name) {
+                        auto value = std::make_unique<EnumValueExpr>(
+                                asEnum->name, member.name, info.value, member.line, member.column);
+                        value->type = asEnum;
+                        slot = std::move(value);
+                        return asEnum;
+                }
+        }
+
+        std::vector<std::string> options;
+        for (const EnumInfo& info : asEnum->enumValues)
+                options.push_back(info.name);
+        Error(member.line, member.column,
+                  "Enum '" + asEnum->name + "' has no value '" + member.name + "'"
+                  + DidYouMean(member.name, options));
+        return mTypes.Error();
+}
+
 const Type* SemanticAnalyzer::CheckMember(MemberExpr& member)
 {
 	auto* left = dynamic_cast<IdentExpr*>(member.object.get());
@@ -3088,6 +3194,10 @@ const Type* SemanticAnalyzer::CheckCast(CastExpr& cast)
 	if (source == target) return target;
 	if (source->IsNumeric() && target->IsNumeric()) return target;
 
+        if (source->kind == TypeKind::Enum && target == mTypes.Int()) return target;
+        if (source == mTypes.Int() && target->kind == TypeKind::Enum) return target;
+        if (source->kind == TypeKind::Enum && target->kind == TypeKind::Enum) return target;
+
 	std::string message = "cannot cast " + source->name + " to " + target->name;
 	if (source == mTypes.String() && target->IsNumeric())
 		message += "; use parseInt(...) or parseFloat(...) to read a number from text";
@@ -3095,6 +3205,10 @@ const Type* SemanticAnalyzer::CheckCast(CastExpr& cast)
 		message += "; use \"${x}\" or toString(x) to turn it into text";
 	else if (source == mTypes.Bool() || target == mTypes.Bool())
 		message += "; Bool never converts to or from numbers";
+        else if (source->kind == TypeKind::Enum)
+                message += "; an enum converts with 'as Int', and back with 'as <Enum>'";
+        else if (target->kind == TypeKind::Enum)
+                message += "; an enum is built from an Int with 'as <Enum>'";
 
 	Error(cast.line, cast.column, message);
 	return mTypes.Error();
@@ -3116,6 +3230,9 @@ const Type* SemanticAnalyzer::CheckInterpolated(InterpolatedExpr& interp)
 			}
 			continue;
 		}
+
+                if (plain->kind == TypeKind::Enum)
+                        continue;
 
 		if (type == mTypes.Int() || type == mTypes.Float() ||
 			type == mTypes.Bool() || type == mTypes.String())
@@ -3355,6 +3472,28 @@ const Type* SemanticAnalyzer::CheckNullAwareMember(NullAwareMemberExpr& nam)
 
 	Error(nam.line, nam.column, "a value of type " + actualObjectType->name + " has no members");
 	return mTypes.Error();
+}
+
+const Type* SemanticAnalyzer::CheckEnumValue(EnumValueExpr& value)
+{
+        const Type* type = ResolveType(value.typeName, value.line, value.column, false);
+        if (IsError(type)) return mTypes.Error();
+        if (type->kind != TypeKind::Enum) {
+                Error(value.line, value.column,
+                          "'" + value.typeName + "' is not an enum, so it has no values");
+                return mTypes.Error();
+        }
+        for (const EnumInfo& info : type->enumValues) {
+                if (info.name == value.member)
+                        return type;
+        }
+        std::vector<std::string> options;
+        for (const EnumInfo& info : type->enumValues)
+                options.push_back(info.name);
+        Error(value.line, value.column,
+                  "Enum '" + type->name + "' has no value '" + value.member + "'"
+                  + DidYouMean(value.member, options));
+        return mTypes.Error();
 }
 
 const Type* SemanticAnalyzer::CheckStructLiteral(StructLiteralExpr& sl)

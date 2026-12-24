@@ -85,6 +85,7 @@ enum class TokenType {
 	KwAs,
 	KwStruct,
 	KwClass,
+        KwEnum,
 	KwSelf,
 	KwOperator,
 	KwPrivate,
@@ -187,6 +188,7 @@ inline const char* TokenTypeName(TokenType type) {
 	case TokenType::KwAs:            return "KwAs";
 	case TokenType::KwStruct:        return "KwStruct";
 	case TokenType::KwClass:         return "KwClass";
+        case TokenType::KwEnum:          return "KwEnum";
 	case TokenType::KwSelf:          return "KwSelf";
 	case TokenType::KwOperator:      return "KwOperator";
 	case TokenType::KwPrivate:       return "KwPrivate";

@@ -228,6 +228,23 @@ public:
 	}
 };
 
+class EnumValueExpr : public Expression {
+public:
+        std::string typeName;
+        std::string member;
+        long long value;
+        EnumValueExpr(std::string t, std::string m, long long v, int l, int c)
+                : Expression(l, c), typeName(std::move(t)), member(std::move(m)), value(v) {
+
+        }
+        OVERRIDE__TO_STRING__FUNCTION{
+                return typeName + "." + member;
+        }
+                OVERRIDE__CLONE__EXPR{
+                        return std::make_unique<EnumValueExpr>(typeName, member, value, line, column);
+        }
+};
+
 class IdentExpr : public Expression {
 public:
 	std::string name;
@@ -968,6 +985,7 @@ struct Field {
 class TypeDeclStatement : public Statement {
 public:
 	bool isClass;
+        bool isNative = false;
 	std::string name;
 	std::vector<Field> fields;
 	std::vector<StatementPointer> methods;
@@ -1018,6 +1036,44 @@ public:
 				column
 			);
 	}
+};
+
+struct EnumMember {
+        std::string name;
+        bool hasValue = false;
+        long long value = 0;
+        int line = 0;
+        int column = 0;
+};
+
+class EnumDeclStatement : public Statement {
+public:
+        bool isNative;
+        std::string name;
+        std::vector<EnumMember> members;
+        EnumDeclStatement(
+                bool n,
+                std::string nm,
+                std::vector<EnumMember> m,
+                int l,
+                int c)
+                : Statement(l, c),
+                isNative(n),
+                name(std::move(nm)),
+                members(std::move(m))
+        {
+        }
+        OVERRIDE__TO_STRING__FUNCTION{
+                std::string s = std::string(isNative ? "(native-Enum " : "(Enum ") + name;
+                for (const auto& m : members) {
+                        s += " " + m.name;
+                        if (m.hasValue) s += "=" + std::to_string(m.value);
+                }
+                return s + ")";
+        }
+                OVERRIDE__CLONE__STMT{
+                        return std::make_unique<EnumDeclStatement>(isNative, name, members, line, column);
+        }
 };
 
 #endif // !AST_H

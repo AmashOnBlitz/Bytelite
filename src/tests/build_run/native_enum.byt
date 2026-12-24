@@ -1,0 +1,45 @@
+import cpp "native_enum.h";
+
+native Enum FILESTATUS
+{
+	Success = 0;
+	Pending;
+	NotFound;
+	IOError;
+}
+
+native Struct Size
+{
+	var width: Int;
+	var height: Float;
+}
+
+native fn check(path: String) -> FILESTATUS;
+native fn codeOf(status: FILESTATUS) -> Int;
+native fn make(width: Int, height: Float) -> Size;
+native fn area(s: Size) -> Float;
+native fn grow(s: Size, by: Int) -> Size;
+
+fn main() -> Int
+{
+	print(check("x") == FILESTATUS.Success);
+	print(check("") == FILESTATUS.NotFound);
+	print(check("") as Int);
+	print(codeOf(FILESTATUS.IOError));
+	var s = make(3, 4.5);
+	print(area(s));
+	print(s.width);
+	print(s.height);
+	var grown = grow(s, 2);
+	print(grown.width);
+	print(grown.height);
+	var mine = Size(10, 2.5);
+	print(area(mine));
+	var named = Size { width: 6, height: 3.0 };
+	print(area(named));
+	var copied = mine;
+	copied.width = 7;
+	print(mine.width);
+	print(area(copied));
+	return 0;
+}

@@ -837,6 +837,16 @@ bytevite_build_run_test(br_native_user
     "42\n2.5\ntrue\nhey!\n"
 )
 
+bytevite_build_run_test(br_native_enum
+    "src/tests/build_run/native_enum.byt" 0
+    "true\ntrue\n2\n3\n13.5\n3\n4.5\n5\n4.5\n25.0\n18.0\n10\n17.5\n"
+)
+
+bytevite_build_run_test(br_enums
+    "src/tests/build_run/enums.byt" 0
+    "true\ntrue\nfalse\ntrue\nfalse\n1\n1\n2\n11\n1\n10\nwarm\ncool\ntrue\n2\n2\n11\n1\ntrue\ntrue\n"
+)
+
 bytevite_build_run_test(br_native_user_throw
     "src/tests/build_run/native_user_throw.byt" 70
     ""
@@ -921,6 +931,10 @@ bytevite_error_test(err_strings_arrays
 bytevite_error_test(err_native_errors
     "src/tests/errors/native_errors.byt"
     "src/tests/errors/native_errors.expected")
+
+bytevite_error_test(err_enums_errors
+    "src/tests/errors/enums_errors.byt"
+    "src/tests/errors/enums_errors.expected")
 
 bytevite_error_test(err_generics_errors
     "src/tests/errors/generics_errors.byt"
