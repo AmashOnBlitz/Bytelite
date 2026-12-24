@@ -1,10 +1,10 @@
 #pragma once
 #include <string>
 #include <fstream>
-#include <sstream>
 #include <filesystem>
 #include <system_error>
 #include <vector>
+#include <algorithm>
 #include <cstdint>
 #include "runtime/NativeRegistry.h"
 #include <any>
@@ -14,6 +14,8 @@
 #include <mutex>
 #include <cstdio>
 #include <cerrno>
+#include <cctype>
+#include <climits>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -21,11 +23,15 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <Windows.h>
+#include <windows.h>
 #else
 #include <ctime>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #endif
 
 //#define STR_BYTEVITE_INTERNAL_ERR "_$%@_Bytevite_Faced_Error_*&^#_"
@@ -80,7 +86,16 @@ typedef enum _FileProcessingTask {
 	Directory_Delete_Recursive,
 	Directory_List,
 	Directory_List_Recursive,
-	Directory_Is // IsDirectory
+	Directory_Is, // IsDirectory
+	Rename,
+	Directory_Create_Nested,
+	Directory_MoveOrCopy,
+	FileExtension,
+	FileName,
+	ParentDirectory,
+	Directory_Empty,
+	ValidateFilePath,
+	ValidateDirectoryPath
 } FileProcessingTask, FPT, * PFileProcessingTask, * PFPT;
 
 
@@ -108,6 +123,12 @@ struct MoveOrCopyOptions {
 	bool copy = false;
 };
 
+struct RenameOptions {
+	std::string newName;
+};
+
+// Only the nine POSIX mode bits. Windows ACLs, POSIX ACLs and ownership are not
+// represented, and Windows reports these bits mostly from the read-only attribute.
 typedef struct _FilePermissions {
 	bool ownerRead = false;
 	bool ownerWrite = false;
@@ -231,14 +252,72 @@ inline FILESTATUS ToFileStatus(const std::error_code& ec) {
 	if (ec == std::errc::device_or_resource_busy)
 		return FILESTATUS::RESOURCE_BUSY;
 
-	if (ec == std::errc::not_supported)
+	if (ec == std::errc::not_supported
+		|| ec == std::errc::operation_not_supported
+		|| ec == std::errc::function_not_supported)
 		return FILESTATUS::NOT_SUPPORTED;
+
+	if (ec == std::errc::too_many_symbolic_link_levels
+		|| ec == std::errc::illegal_byte_sequence)
+		return FILESTATUS::INVALID_PATH;
+
+#ifdef _WIN32
+	if (ec.category() == std::system_category()) {
+		if (ec.value() == ERROR_SHARING_VIOLATION || ec.value() == ERROR_LOCK_VIOLATION)
+			return FILESTATUS::RESOURCE_BUSY;
+
+		if (ec.value() == ERROR_INVALID_NAME)
+			return FILESTATUS::INVALID_PATH;
+	}
+#endif
 
 	return FILESTATUS::IO_ERROR;
 }
 
 inline FILESTATUS ToFileStatus(const int error) {
 	return ToFileStatus(std::error_code(error, std::generic_category()));
+}
+
+#ifdef _WIN32
+inline FILESTATUS LastSystemStatus() {
+	return ToFileStatus(std::error_code(static_cast<int>(GetLastError()), std::system_category()));
+}
+#endif
+
+inline int ToFileTypeCode(const fs::file_type type) {
+#ifdef _MSC_VER
+	if (type == fs::file_type::junction)
+		return 3;
+#endif
+	switch (type)
+	{
+	case fs::file_type::none: return 0;
+	case fs::file_type::not_found: return -1;
+	case fs::file_type::regular: return 1;
+	case fs::file_type::directory: return 2;
+	case fs::file_type::symlink: return 3;
+	case fs::file_type::block: return 4;
+	case fs::file_type::character: return 5;
+	case fs::file_type::fifo: return 6;
+	case fs::file_type::socket: return 7;
+	default: return 8;
+	}
+}
+
+inline fs::file_type FromFileTypeCode(const long long code) {
+	switch (code)
+	{
+	case -1: return fs::file_type::not_found;
+	case 1: return fs::file_type::regular;
+	case 2: return fs::file_type::directory;
+	case 3: return fs::file_type::symlink;
+	case 4: return fs::file_type::block;
+	case 5: return fs::file_type::character;
+	case 6: return fs::file_type::fifo;
+	case 7: return fs::file_type::socket;
+	case 8: return fs::file_type::unknown;
+	default: return fs::file_type::none;
+	}
 }
 
 inline fs::path ToPath(const std::string& utf8) {
@@ -261,6 +340,73 @@ inline std::string FromPath(const fs::path& path) {
 	return std::string(utf8.begin(), utf8.end());
 }
 
+inline fs::path TrimTrailingSeparator(const fs::path& path) {
+	if (!path.has_filename() && path.has_relative_path())
+		return path.parent_path();
+
+	return path;
+}
+
+inline FILESTATUS ValidatePath(const std::string& path, const bool isFile) {
+	const fs::path fsPath(ToPath(path));
+
+	if (fsPath.empty())
+		return FILESTATUS::INVALID_PATH;
+
+#ifdef _WIN32
+	const size_t maxPathLength = 32767;
+#else
+	const size_t maxPathLength = PATH_MAX - 1;
+#endif
+
+	if (fsPath.native().size() > maxPathLength)
+		return FILESTATUS::NAME_TOO_LONG;
+
+	if (isFile) {
+		const fs::path name = fsPath.filename();
+
+		if (name.empty() || name == "." || name == "..")
+			return FILESTATUS::INVALID_PATH;
+	}
+
+	for (const auto& part : fsPath.relative_path()) {
+		if (part.native().size() > 255)
+			return FILESTATUS::NAME_TOO_LONG;
+
+#ifdef _WIN32
+		const std::string name = FromPath(part);
+
+		if (name.empty() || name == "." || name == "..")
+			continue;
+
+		if (name.back() == '.' || name.back() == ' ')
+			return FILESTATUS::INVALID_PATH;
+
+		for (const char c : name) {
+			if (static_cast<unsigned char>(c) < 32 || std::string("<>:\"|?*").find(c) != std::string::npos)
+				return FILESTATUS::INVALID_PATH;
+		}
+
+		std::string stem = name.substr(0, name.find('.'));
+
+		while (!stem.empty() && stem.back() == ' ')
+			stem.pop_back();
+
+		for (char& c : stem)
+			c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+
+		const bool numbered = stem.size() == 4
+			&& (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0)
+			&& std::isdigit(static_cast<unsigned char>(stem[3]));
+
+		if (numbered || stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL")
+			return FILESTATUS::INVALID_PATH;
+#endif
+	}
+
+	return FILESTATUS::SUCCESS;
+}
+
 typedef struct _FPRVectorType {
 	FPRVectorID ID;
 	FILESTATUS Status;
@@ -274,7 +420,6 @@ inline std::vector<FPRVectorType> fileProcessingRequests{};
 inline FPRVectorID FPRequestID = 10;
 
 inline std::recursive_mutex fileProcessingMutex;
-inline std::mutex fileMoveMutex;
 
 inline FPRVectorID FetchFreshFPRVectorID() {
 	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
@@ -304,22 +449,40 @@ inline FILESTATUS CreateNewFile(const std::string& path) {
 	try {
 		const fs::path filePath(ToPath(path));
 
-		if (path.empty() || filePath.filename().empty())
+		if (filePath.empty() || filePath.filename().empty())
 			return FILESTATUS::INVALID_PATH;
 
-		if (fs::exists(filePath))
-			return FILESTATUS::ALREADY_EXISTS;
+#ifdef _WIN32
+		const HANDLE handle = CreateFileW(
+			filePath.c_str(),
+			GENERIC_WRITE,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			nullptr,
+			CREATE_NEW,
+			FILE_ATTRIBUTE_NORMAL,
+			nullptr
+		);
 
-		errno = 0;
-		std::ofstream file(filePath, std::ios::app);
+		if (handle == INVALID_HANDLE_VALUE) {
+			const FILESTATUS status = LastSystemStatus();
+			std::error_code ec;
 
-		if (!file.is_open())
+			if (fs::exists(filePath, ec))
+				return FILESTATUS::ALREADY_EXISTS;
+
+			return status;
+		}
+
+		CloseHandle(handle);
+#else
+		const int descriptor = open(filePath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+
+		if (descriptor < 0)
 			return ToFileStatus(errno);
 
-		file.close();
-
-		if (file.fail())
+		if (close(descriptor) != 0)
 			return ToFileStatus(errno);
+#endif
 
 		return FILESTATUS::SUCCESS;
 	}
@@ -361,13 +524,185 @@ inline FILESTATUS RemoveFile(const std::string& path) {
 	return FILESTATUS::SUCCESS;
 }
 
+inline FILESTATUS CopyThenRemoveFile(const fs::path& srcPath, const fs::path& destPath) {
+	std::error_code ec;
+	const bool isLink = fs::is_symlink(fs::symlink_status(srcPath, ec));
+
+	if (ec)
+		return ToFileStatus(ec);
+
+	if (isLink) {
+		fs::copy_symlink(srcPath, destPath, ec);
+
+		if (ec)
+			return ToFileStatus(ec);
+	}
+	else {
+		if (!fs::copy_file(srcPath, destPath, ec))
+			return ToFileStatus(ec);
+
+		std::error_code timeError;
+		const auto modified = fs::last_write_time(srcPath, timeError);
+
+		if (!timeError)
+			fs::last_write_time(destPath, modified, timeError);
+	}
+
+	fs::remove(srcPath, ec);
+
+	if (ec) {
+		std::error_code cleanupError;
+		fs::remove(destPath, cleanupError);
+		return ToFileStatus(ec);
+	}
+
+	return FILESTATUS::SUCCESS;
+}
+
+inline bool IsSameOrInside(const fs::path& base, const fs::path& candidate) {
+	std::error_code ec;
+	fs::path current = fs::weakly_canonical(fs::absolute(candidate, ec), ec);
+
+	while (!current.empty()) {
+		if (fs::equivalent(current, base, ec))
+			return true;
+
+		const fs::path parent = current.parent_path();
+
+		if (parent == current)
+			break;
+
+		current = parent;
+	}
+
+	return false;
+}
+
+inline FILESTATUS CheckDirectoryTransfer(const fs::path& srcPath, const fs::path& destPath) {
+	std::error_code ec;
+	const auto srcStatus = fs::symlink_status(srcPath, ec);
+
+	if (srcStatus.type() == fs::file_type::not_found)
+		return FILESTATUS::NOT_FOUND;
+
+	if (ec)
+		return ToFileStatus(ec);
+
+	if (!fs::is_directory(srcStatus))
+		return FILESTATUS::NOT_A_DIRECTORY;
+
+	const auto destStatus = fs::symlink_status(destPath, ec);
+
+	if (destStatus.type() != fs::file_type::not_found) {
+		if (ec)
+			return ToFileStatus(ec);
+
+		return FILESTATUS::ALREADY_EXISTS;
+	}
+
+	if (IsSameOrInside(srcPath, destPath))
+		return FILESTATUS::INVALID_PATH;
+
+	return FILESTATUS::SUCCESS;
+}
+
+inline FILESTATUS CopyDirectory(const fs::path& srcPath, const fs::path& destPath) {
+	std::error_code ec;
+
+	if (!fs::create_directory(destPath, srcPath, ec))
+		return ec ? ToFileStatus(ec) : FILESTATUS::ALREADY_EXISTS;
+
+	try {
+		fs::copy(
+			srcPath,
+			destPath,
+			fs::copy_options::recursive | fs::copy_options::copy_symlinks,
+			ec
+		);
+	}
+	catch (const fs::filesystem_error& e) {
+		ec = e.code();
+	}
+
+	if (ec) {
+		std::error_code cleanupError;
+		fs::remove_all(destPath, cleanupError);
+		return ToFileStatus(ec);
+	}
+
+	return FILESTATUS::SUCCESS;
+}
+
+inline FILESTATUS CopyThenRemoveDirectory(const fs::path& srcPath, const fs::path& destPath) {
+	const FILESTATUS status = CopyDirectory(srcPath, destPath);
+
+	if (status != FILESTATUS::SUCCESS)
+		return status;
+
+	std::error_code ec;
+	fs::remove_all(srcPath, ec);
+
+	if (ec)
+		return ToFileStatus(ec);
+
+	return FILESTATUS::SUCCESS;
+}
+
+inline FILESTATUS RenameWithoutReplace(const fs::path& srcPath, const fs::path& destPath) {
+#ifdef _WIN32
+	std::error_code ec;
+	const bool isDirectory = fs::is_directory(fs::symlink_status(srcPath, ec));
+
+	if (MoveFileExW(srcPath.c_str(), destPath.c_str(), isDirectory ? 0 : MOVEFILE_COPY_ALLOWED))
+		return FILESTATUS::SUCCESS;
+
+	if (isDirectory && GetLastError() == ERROR_NOT_SAME_DEVICE)
+		return CopyThenRemoveDirectory(srcPath, destPath);
+
+	return LastSystemStatus();
+#else
+	int result = -1;
+	errno = ENOSYS;
+
+#if defined(__linux__) && defined(SYS_renameat2)
+	result = static_cast<int>(syscall(
+		SYS_renameat2,
+		AT_FDCWD,
+		srcPath.c_str(),
+		AT_FDCWD,
+		destPath.c_str(),
+		1u
+	));
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+	result = renamex_np(srcPath.c_str(), destPath.c_str(), RENAME_EXCL);
+#endif
+
+	if (result == 0)
+		return FILESTATUS::SUCCESS;
+
+	const int error = errno;
+
+	if (error == ENOSYS || error == EINVAL || error == ENOTSUP || error == EOPNOTSUPP)
+		return FILESTATUS::NOT_SUPPORTED;
+
+	if (error == EXDEV) {
+		std::error_code ec;
+
+		if (fs::is_directory(fs::symlink_status(srcPath, ec)))
+			return CopyThenRemoveDirectory(srcPath, destPath);
+
+		return CopyThenRemoveFile(srcPath, destPath);
+	}
+
+	return ToFileStatus(error);
+#endif
+}
+
 inline FILESTATUS MoveOrCopyFile(
 	const std::string& src,
 	const std::string& dest,
 	const bool copy = false
 ) {
-	namespace fs = std::filesystem;
-
 	if (src.empty() || dest.empty())
 		return FILESTATUS::INVALID_PATH;
 
@@ -389,33 +724,79 @@ inline FILESTATUS MoveOrCopyFile(
 		return FILESTATUS::NOT_A_FILE;
 	}
 
-	if (copy) {
-		if (!fs::copy_file(srcPath, destPath, ec))
-			return ToFileStatus(ec);
-	}
-	else {
-		{
-			std::lock_guard<std::mutex> moveLock(fileMoveMutex);
-			if (fs::exists(destPath, ec))
-				return FILESTATUS::ALREADY_EXISTS;
+	if (!copy)
+		return RenameWithoutReplace(srcPath, destPath);
 
-			fs::rename(srcPath, destPath, ec);
-		}
-
-		if (ec == std::errc::cross_device_link) {
-			ec.clear();
-			if (fs::copy_file(srcPath, destPath, ec) && !fs::remove(srcPath, ec)) {
-				std::error_code cleanupError;
-				fs::remove(destPath, cleanupError);
-			}
-		}
-
-		if (ec)
-			return ToFileStatus(ec);
-	}
+	if (!fs::copy_file(srcPath, destPath, ec))
+		return ToFileStatus(ec);
 
 	return FILESTATUS::SUCCESS;
 }
+
+inline FILESTATUS RenameFile(const std::string& path, const std::string& newName) {
+	const fs::path srcPath(ToPath(path));
+	const fs::path namePath(ToPath(newName));
+
+	if (srcPath.filename().empty() || namePath.has_root_path() || namePath.has_parent_path())
+		return FILESTATUS::INVALID_PATH;
+
+	const FILESTATUS status = ValidatePath(newName, true);
+
+	if (status != FILESTATUS::SUCCESS)
+		return status;
+
+	return MoveOrCopyFile(path, FromPath(srcPath.parent_path() / namePath), false);
+}
+
+inline FILESTATUS MoveOrCopyDirectory(
+	const std::string& src,
+	const std::string& dest,
+	const bool copy = false
+) {
+	const fs::path srcPath(TrimTrailingSeparator(ToPath(src)));
+	const fs::path destPath(TrimTrailingSeparator(ToPath(dest)));
+
+	if (srcPath.empty() || destPath.empty())
+		return FILESTATUS::INVALID_PATH;
+
+	const FILESTATUS status = CheckDirectoryTransfer(srcPath, destPath);
+
+	if (status != FILESTATUS::SUCCESS)
+		return status;
+
+	return copy
+		? CopyDirectory(srcPath, destPath)
+		: RenameWithoutReplace(srcPath, destPath);
+}
+
+#ifndef _WIN32
+inline FILESTATUS QueryStatTime(
+	const fs::path& filePath,
+	const bool creation,
+	std::time_t& seconds,
+	long& nanoseconds
+) {
+	struct stat info {};
+
+	if (stat(filePath.c_str(), &info) != 0)
+		return ToFileStatus(errno);
+
+#if defined(__APPLE__)
+	const auto stamp = (creation) ? info.st_birthtimespec : info.st_mtimespec;
+#elif defined(__FreeBSD__) || defined(__NetBSD__)
+	const auto stamp = (creation) ? info.st_birthtim : info.st_mtim;
+#else
+	if (creation)
+		return FILESTATUS::NOT_SUPPORTED;
+
+	const auto stamp = info.st_mtim;
+#endif
+
+	seconds = stamp.tv_sec;
+	nanoseconds = static_cast<long>(stamp.tv_nsec);
+	return FILESTATUS::SUCCESS;
+}
+#endif
 
 inline FILESTATUS QueryFileTimestamp(
 	const fs::path& filePath,
@@ -423,21 +804,29 @@ inline FILESTATUS QueryFileTimestamp(
 	FileTimestamp& out
 ) {
 #ifdef _WIN32
-	WIN32_FILE_ATTRIBUTE_DATA info{};
+	const HANDLE handle = CreateFileW(
+		filePath.c_str(),
+		FILE_READ_ATTRIBUTES,
+		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr,
+		OPEN_EXISTING,
+		FILE_FLAG_BACKUP_SEMANTICS,
+		nullptr
+	);
 
-	if (!GetFileAttributesExW(filePath.c_str(), GetFileExInfoStandard, &info)) {
-		const DWORD error = GetLastError();
+	if (handle == INVALID_HANDLE_VALUE)
+		return LastSystemStatus();
 
-		if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-			return FILESTATUS::NOT_FOUND;
+	FILETIME created{};
+	FILETIME modified{};
+	const bool queried = GetFileTime(handle, &created, nullptr, &modified) != 0;
+	const FILESTATUS queryStatus = queried ? FILESTATUS::SUCCESS : LastSystemStatus();
+	CloseHandle(handle);
 
-		if (error == ERROR_ACCESS_DENIED)
-			return FILESTATUS::PERMISSION_DENIED;
+	if (!queried)
+		return queryStatus;
 
-		return ToFileStatus(std::error_code(static_cast<int>(error), std::system_category()));
-	}
-
-	const FILETIME fileTime = (creation) ? info.ftCreationTime : info.ftLastWriteTime;
+	const FILETIME fileTime = (creation) ? created : modified;
 	SYSTEMTIME time{};
 
 	if (!FileTimeToSystemTime(&fileTime, &time))
@@ -451,39 +840,44 @@ inline FILESTATUS QueryFileTimestamp(
 	out.mm = time.wMonth;
 	out.yyyy = time.wYear;
 #else
-#ifdef __APPLE__
-	struct stat info {};
-	const int result = stat(filePath.c_str(), &info);
-#else
+	std::time_t seconds = 0;
+	long nanoseconds = 0;
+
+#if defined(__linux__) && defined(STATX_BTIME) && !defined(__ANDROID__)
 	struct statx info {};
-	const int result = statx(
-		AT_FDCWD,
-		filePath.c_str(),
-		0,
-		STATX_BASIC_STATS | STATX_BTIME,
-		&info
-	);
-#endif
 
-	if (result != 0)
-		return ToFileStatus(errno);
+	if (statx(AT_FDCWD, filePath.c_str(), 0, STATX_BASIC_STATS | STATX_BTIME, &info) == 0) {
+		if (creation && !(info.stx_mask & STATX_BTIME))
+			return FILESTATUS::NOT_SUPPORTED;
 
-#ifdef __APPLE__
-	const auto stamp = (creation) ? info.st_birthtimespec :
-		info.st_mtimespec;
+		const auto stamp = (creation) ? info.stx_btime : info.stx_mtime;
+		seconds = static_cast<std::time_t>(stamp.tv_sec);
+		nanoseconds = static_cast<long>(stamp.tv_nsec);
+	}
+	else {
+		// Some kernels/filesystems reject statx itself, so these fall back to stat.
+		// Anything else is a real error.
+		if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP)
+			return ToFileStatus(errno);
+
+		const FILESTATUS status = QueryStatTime(filePath, creation, seconds, nanoseconds);
+
+		if (status != FILESTATUS::SUCCESS)
+			return status;
+	}
 #else
-	if (creation && !(info.stx_mask & STATX_BTIME))
-		return FILESTATUS::NOT_SUPPORTED;
+	const FILESTATUS status = QueryStatTime(filePath, creation, seconds, nanoseconds);
 
-	const auto stamp = (creation) ? info.stx_btime : info.stx_mtime;
+	if (status != FILESTATUS::SUCCESS)
+		return status;
 #endif
-	const std::time_t seconds = stamp.tv_sec;
+
 	std::tm time{};
 
 	if (!gmtime_r(&seconds, &time))
 		return FILESTATUS::IO_ERROR;
 
-	out.ms = static_cast<int>(stamp.tv_nsec / 1000000);
+	out.ms = static_cast<int>(nanoseconds / 1000000);
 	out.ss = time.tm_sec;
 	out.min = time.tm_min;
 	out.hh = time.tm_hour;
@@ -513,7 +907,7 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 				return;
 			}
 
-			if (fs::is_directory(filePath)) {
+			if (!fs::is_regular_file(filePath)) {
 				req->Status = FILESTATUS::NOT_A_FILE;
 				return;
 			}
@@ -526,15 +920,18 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 				return;
 			}
 
-			std::stringstream corpus;
-			corpus << file.rdbuf();
-			req->IOData = corpus.str();
-			file.close();
+			std::string corpus;
+			char chunk[4096];
 
-			if (file.fail()) {
+			while (file.read(chunk, sizeof(chunk)) || file.gcount() > 0)
+				corpus.append(chunk, static_cast<size_t>(file.gcount()));
+
+			if (file.bad()) {
 				req->Status = ToFileStatus(errno);
 				return;
 			}
+
+			req->IOData = std::move(corpus);
 
 			req->Status = FILESTATUS::SUCCESS;
 			return;
@@ -595,6 +992,18 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 			const bool copy = (options) ? options->copy : false;
 			const std::string dest = (options) ? options->dest : "";
 			req->Status = MoveOrCopyFile(req->Path, dest, copy);
+			return;
+		}
+		case FPT::Rename: {
+			const auto* options = req->metaData.Get<RenameOptions>();
+			req->Status = RenameFile(req->Path, (options) ? options->newName : "");
+			return;
+		}
+		case FPT::Directory_MoveOrCopy: {
+			const auto* options = req->metaData.Get<MoveOrCopyOptions>();
+			const bool copy = (options) ? options->copy : false;
+			const std::string dest = (options) ? options->dest : "";
+			req->Status = MoveOrCopyDirectory(req->Path, dest, copy);
 			return;
 		}
 		case FPT::CheckFileExistence:
@@ -700,7 +1109,7 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 				);
 			}
 			else if (req->Task == FPT::FileType) {
-				req->IOData = std::to_string(static_cast<int>(status.type()));
+				req->IOData = std::to_string(ToFileTypeCode(status.type()));
 			}
 			else if (req->Task == FPT::Permissions) {
 				req->metaData.Set(ToFilePermissions(status.permissions()));
@@ -730,9 +1139,33 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 			}
 
 			std::error_code ec;
-			fs::create_directory(dirPath, ec);
+			const bool created = fs::create_directory(dirPath, ec);
 
-			req->Status = (ec) ? ToFileStatus(ec) : FILESTATUS::SUCCESS;
+			if (ec)
+				req->Status = ToFileStatus(ec);
+			else
+				req->Status = created ? FILESTATUS::SUCCESS : FILESTATUS::ALREADY_EXISTS;
+			return;
+		}
+								   // Pass nested dirs as one string with forward slashes, on Windows too:
+								   // "assets/images/icons". In .byt, a backslash must be written as "\\"
+								   // and a literal dollar sign as "\$".
+		case FPT::Directory_Create_Nested: {
+			const fs::path dirPath(TrimTrailingSeparator(ToPath(req->Path)));
+
+			if (dirPath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (fs::exists(dirPath)) {
+				req->Status = FILESTATUS::ALREADY_EXISTS;
+				return;
+			}
+
+			std::error_code ec;
+			fs::create_directories(dirPath, ec);
+			req->Status = ec ? ToFileStatus(ec) : FILESTATUS::SUCCESS;
 			return;
 		}
 		case FPT::Directory_Exists:
@@ -746,6 +1179,53 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 
 			req->IOData = fs::is_directory(dirPath) ? "1" : "0";
 			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::Directory_Empty: {
+			const fs::path dirPath(ToPath(req->Path));
+
+			if (dirPath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (!fs::exists(dirPath)) {
+				req->Status = FILESTATUS::NOT_FOUND;
+				return;
+			}
+
+			if (!fs::is_directory(dirPath)) {
+				req->Status = FILESTATUS::NOT_A_DIRECTORY;
+				return;
+			}
+
+			req->IOData = fs::is_empty(dirPath) ? "1" : "0";
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::FileExtension:
+		case FPT::FileName:
+		case FPT::ParentDirectory: {
+			const fs::path filePath(TrimTrailingSeparator(ToPath(req->Path)));
+
+			if (filePath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (req->Task == FPT::FileExtension)
+				req->IOData = FromPath(filePath.extension());
+			else if (req->Task == FPT::FileName)
+				req->IOData = FromPath(filePath.filename());
+			else
+				req->IOData = FromPath(filePath.parent_path());
+
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::ValidateFilePath:
+		case FPT::ValidateDirectoryPath: {
+			req->Status = ValidatePath(req->Path, req->Task == FPT::ValidateFilePath);
 			return;
 		}
 		case FPT::Directory_Delete:
@@ -807,6 +1287,7 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 					entries.push_back(FromPath(entry.path().filename()));
 			}
 
+			std::sort(entries.begin(), entries.end());
 			req->metaData.Set(entries);
 			req->Status = FILESTATUS::SUCCESS;
 			return;
@@ -898,7 +1379,8 @@ inline bool RequestedFileProcessCheckEvaluation_Bool(NT_INT requestID) {
 					&& request.Task != FPT::CheckReadOnly
 					&& request.Task != FPT::CheckSymobilcLink
 					&& request.Task != FPT::Directory_Exists
-					&& request.Task != FPT::Directory_Is))
+					&& request.Task != FPT::Directory_Is
+					&& request.Task != FPT::Directory_Empty))
 				return false;
 			NT_INT value = STR_TO_NT_INT_CONV_METHOD(request.IOData);
 			return (bool)(value);
@@ -1003,6 +1485,18 @@ inline NT_INT RequestFileCopyingOrMoving(
 	return ID;
 }
 
+inline NT_INT RequestFileRename(const std::string& path, const std::string& newName) {
+	RequestMetaData metaData;
+	metaData.Set(RenameOptions{ newName });
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::Rename,
+		path,
+		metaData
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
 inline NT_INT RequestFileExistenceCheck(const std::string& path) {
 	NT_INT ID = AddFileProcessingRequest(
 		FPT::CheckFileExistence,
@@ -1016,7 +1510,7 @@ inline bool RequestedFileExistenceCheck(const NT_INT requestID) {
 	return RequestedFileProcessCheckEvaluation_Bool(requestID);
 }
 
-//Size query returns no of bytes 
+//Size query returns no of bytes, max is 9,223,372,036,854,775,807 bytes or 9.22 GB as of now
 inline NT_INT RequestFileSize(const std::string& path) {
 	NT_INT ID = AddFileProcessingRequest(
 		FPT::FileSize,
@@ -1194,19 +1688,93 @@ inline fs::file_type RequestedFileType(const NT_INT requestID) {
 		if (fileProcessingRequests[i].ID == requestID) {
 			if (fileProcessingRequests[i].Status == FILESTATUS::SUCCESS
 				&& fileProcessingRequests[i].Task == FPT::FileType) {
-				return static_cast<fs::file_type>(
+				return FromFileTypeCode(
 					STR_TO_NT_INT_CONV_METHOD(fileProcessingRequests[i].IOData)
-					);
+				);
 			}
 		}
 	}
 	return fs::file_type::none;
 }
 
+inline NT_INT RequestFileExtension(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::FileExtension, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline std::string RequestedFileExtension(const NT_INT requestID) {
+	return ReadFileProcessOutput(requestID);
+}
+
+inline NT_INT RequestFileName(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::FileName, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline std::string RequestedFileName(const NT_INT requestID) {
+	return ReadFileProcessOutput(requestID);
+}
+
+inline NT_INT RequestParentDirectory(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::ParentDirectory, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline std::string RequestedParentDirectory(const NT_INT requestID) {
+	return ReadFileProcessOutput(requestID);
+}
+
+inline NT_INT RequestFilePathValidation(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::ValidateFilePath, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline NT_INT RequestDirectoryPathValidation(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::ValidateDirectoryPath, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
 inline NT_INT RequestDirectoryCreate(const std::string& path) {
 	NT_INT ID = AddFileProcessingRequest(FPT::Directrory_Create, path);
 	ProcessFileProcessingRequest(ID);
 	return ID;
+}
+
+inline NT_INT RequestDirectoryCreateNested(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::Directory_Create_Nested, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline NT_INT RequestDirectoryCopyingOrMoving(
+	const std::string& src,
+	const std::string& dest,
+	const bool& copy)
+{
+	RequestMetaData metaData;
+	metaData.Set(MoveOrCopyOptions{ dest, copy });
+	NT_INT ID = AddFileProcessingRequest(
+		FPT::Directory_MoveOrCopy,
+		src,
+		metaData
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline NT_INT RequestDirectoryEmptyCheck(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::Directory_Empty, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline bool RequestedDirectoryEmptyCheck(const NT_INT requestID) {
+	return RequestedFileProcessCheckEvaluation_Bool(requestID);
 }
 
 inline NT_INT RequestDirectoryExistenceCheck(const std::string& path) {
