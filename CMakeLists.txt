@@ -23,7 +23,7 @@ if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
         "Open an x64 developer shell, or use the x64 preset.")
 endif()
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 

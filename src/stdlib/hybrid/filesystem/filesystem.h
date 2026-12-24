@@ -13,6 +13,7 @@
 #include <utility>
 #include <mutex>
 #include <cstdio>
+#include <cerrno>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -22,7 +23,6 @@
 #endif
 #include <Windows.h>
 #else
-#include <cerrno>
 #include <ctime>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -50,7 +50,12 @@ typedef enum class _FILESTATUS : std::uint8_t {
 	IO_ERROR,
 	UNKNOWN_ERROR,
 	IN_PROGRESS,
-	NOT_SUPPORTED
+	NOT_SUPPORTED,
+	DIRECTORY_NOT_EMPTY,
+	NO_SPACE,
+	READ_ONLY_FILESYSTEM,
+	NAME_TOO_LONG,
+	RESOURCE_BUSY
 } FILESTATUS, * PFILESTATUS;
 
 typedef enum _FileProcessingTask {
@@ -68,7 +73,14 @@ typedef enum _FileProcessingTask {
 	CheckReadOnly,
 	CheckSymobilcLink,
 	SetPermissions,
-	FileType
+	FileType,
+	Directrory_Create,
+	Directory_Exists,
+	Directory_Delete,
+	Directory_Delete_Recursive,
+	Directory_List,
+	Directory_List_Recursive,
+	Directory_Is // IsDirectory
 } FileProcessingTask, FPT, * PFileProcessingTask, * PFPT;
 
 
@@ -182,6 +194,53 @@ inline fs::perms ToPerms(const FilePermissions& permissions) {
 	return perms;
 }
 
+inline FILESTATUS ToFileStatus(const std::error_code& ec) {
+	if (ec == std::errc::no_such_file_or_directory)
+		return FILESTATUS::NOT_FOUND;
+
+	if (ec == std::errc::file_exists)
+		return FILESTATUS::ALREADY_EXISTS;
+
+	if (ec == std::errc::permission_denied)
+		return FILESTATUS::PERMISSION_DENIED;
+
+	if (ec == std::errc::operation_not_permitted)
+		return FILESTATUS::PERMISSION_DENIED;
+
+	if (ec == std::errc::invalid_argument)
+		return FILESTATUS::INVALID_PATH;
+
+	if (ec == std::errc::is_a_directory)
+		return FILESTATUS::NOT_A_FILE;
+
+	if (ec == std::errc::not_a_directory)
+		return FILESTATUS::NOT_A_DIRECTORY;
+
+	if (ec == std::errc::directory_not_empty)
+		return FILESTATUS::DIRECTORY_NOT_EMPTY;
+
+	if (ec == std::errc::no_space_on_device)
+		return FILESTATUS::NO_SPACE;
+
+	if (ec == std::errc::read_only_file_system)
+		return FILESTATUS::READ_ONLY_FILESYSTEM;
+
+	if (ec == std::errc::filename_too_long)
+		return FILESTATUS::NAME_TOO_LONG;
+
+	if (ec == std::errc::device_or_resource_busy)
+		return FILESTATUS::RESOURCE_BUSY;
+
+	if (ec == std::errc::not_supported)
+		return FILESTATUS::NOT_SUPPORTED;
+
+	return FILESTATUS::IO_ERROR;
+}
+
+inline FILESTATUS ToFileStatus(const int error) {
+	return ToFileStatus(std::error_code(error, std::generic_category()));
+}
+
 inline fs::path ToPath(const std::string& utf8) {
 	if (utf8.find('\0') != std::string::npos)
 		return {};
@@ -195,6 +254,11 @@ inline fs::path ToPath(const std::string& utf8) {
 	catch (...) {
 		return {};
 	}
+}
+
+inline std::string FromPath(const fs::path& path) {
+	const auto utf8 = path.generic_u8string();
+	return std::string(utf8.begin(), utf8.end());
 }
 
 typedef struct _FPRVectorType {
@@ -246,23 +310,21 @@ inline FILESTATUS CreateNewFile(const std::string& path) {
 		if (fs::exists(filePath))
 			return FILESTATUS::ALREADY_EXISTS;
 
+		errno = 0;
 		std::ofstream file(filePath, std::ios::app);
 
 		if (!file.is_open())
-			return FILESTATUS::IO_ERROR;
+			return ToFileStatus(errno);
 
 		file.close();
 
 		if (file.fail())
-			return FILESTATUS::IO_ERROR;
+			return ToFileStatus(errno);
 
 		return FILESTATUS::SUCCESS;
 	}
 	catch (const fs::filesystem_error& e) {
-		if (e.code() == std::errc::permission_denied)
-			return FILESTATUS::PERMISSION_DENIED;
-
-		return FILESTATUS::IO_ERROR;
+		return ToFileStatus(e.code());
 	}
 	catch (...) {
 		return FILESTATUS::IO_ERROR;
@@ -279,15 +341,8 @@ inline FILESTATUS RemoveFile(const std::string& path) {
 	const fs::path filePath(ToPath(path));
 	const auto status = fs::symlink_status(filePath, ec);
 
-	if (ec) {
-		if (ec == std::errc::no_such_file_or_directory)
-			return FILESTATUS::NOT_FOUND;
-
-		if (ec == std::errc::permission_denied)
-			return FILESTATUS::PERMISSION_DENIED;
-
-		return FILESTATUS::IO_ERROR;
-	}
+	if (ec)
+		return ToFileStatus(ec);
 
 	if (status.type() == fs::file_type::not_found)
 		return FILESTATUS::NOT_FOUND;
@@ -295,15 +350,13 @@ inline FILESTATUS RemoveFile(const std::string& path) {
 	if (fs::is_directory(status))
 		return FILESTATUS::NOT_A_FILE;
 
-	if (!fs::remove(filePath, ec)) {
-		if (ec == std::errc::permission_denied)
-			return FILESTATUS::PERMISSION_DENIED;
-
-		return FILESTATUS::IO_ERROR;
-	}
+	const bool removed = fs::remove(filePath, ec);
 
 	if (ec)
-		return FILESTATUS::IO_ERROR;
+		return ToFileStatus(ec);
+
+	if (!removed)
+		return FILESTATUS::NOT_FOUND;
 
 	return FILESTATUS::SUCCESS;
 }
@@ -330,28 +383,15 @@ inline FILESTATUS MoveOrCopyFile(
 		return FILESTATUS::NOT_A_FILE;
 
 	if (!fs::is_regular_file(srcPath, ec)) {
-		if (ec == std::errc::permission_denied)
-			return FILESTATUS::PERMISSION_DENIED;
-
 		if (ec)
-			return FILESTATUS::IO_ERROR;
+			return ToFileStatus(ec);
 
-		return FILESTATUS::NOT_FOUND;
+		return FILESTATUS::NOT_A_FILE;
 	}
 
 	if (copy) {
-		if (!fs::copy_file(srcPath, destPath, ec)) {
-			if (ec == std::errc::no_such_file_or_directory)
-				return FILESTATUS::NOT_FOUND;
-
-			if (ec == std::errc::permission_denied)
-				return FILESTATUS::PERMISSION_DENIED;
-
-			if (ec == std::errc::file_exists)
-				return FILESTATUS::ALREADY_EXISTS;
-
-			return FILESTATUS::IO_ERROR;
-		}
+		if (!fs::copy_file(srcPath, destPath, ec))
+			return ToFileStatus(ec);
 	}
 	else {
 		{
@@ -370,18 +410,8 @@ inline FILESTATUS MoveOrCopyFile(
 			}
 		}
 
-		if (ec) {
-			if (ec == std::errc::no_such_file_or_directory)
-				return FILESTATUS::NOT_FOUND;
-
-			if (ec == std::errc::permission_denied)
-				return FILESTATUS::PERMISSION_DENIED;
-
-			if (ec == std::errc::file_exists)
-				return FILESTATUS::ALREADY_EXISTS;
-
-			return FILESTATUS::IO_ERROR;
-		}
+		if (ec)
+			return ToFileStatus(ec);
 	}
 
 	return FILESTATUS::SUCCESS;
@@ -404,7 +434,7 @@ inline FILESTATUS QueryFileTimestamp(
 		if (error == ERROR_ACCESS_DENIED)
 			return FILESTATUS::PERMISSION_DENIED;
 
-		return FILESTATUS::IO_ERROR;
+		return ToFileStatus(std::error_code(static_cast<int>(error), std::system_category()));
 	}
 
 	const FILETIME fileTime = (creation) ? info.ftCreationTime : info.ftLastWriteTime;
@@ -435,18 +465,11 @@ inline FILESTATUS QueryFileTimestamp(
 	);
 #endif
 
-	if (result != 0) {
-		if (errno == ENOENT)
-			return FILESTATUS::NOT_FOUND;
-
-		if (errno == EACCES)
-			return FILESTATUS::PERMISSION_DENIED;
-
-		return FILESTATUS::IO_ERROR;
-	}
+	if (result != 0)
+		return ToFileStatus(errno);
 
 #ifdef __APPLE__
-	const auto stamp = (creation) ? info.st_birthtimespec : 
+	const auto stamp = (creation) ? info.st_birthtimespec :
 		info.st_mtimespec;
 #else
 	if (creation && !(info.stx_mask & STATX_BTIME))
@@ -495,10 +518,11 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 				return;
 			}
 
+			errno = 0;
 			std::ifstream file(filePath, std::ios::in | std::ios::binary);
 
 			if (!file.is_open()) {
-				req->Status = FILESTATUS::IO_ERROR;
+				req->Status = ToFileStatus(errno);
 				return;
 			}
 
@@ -508,7 +532,7 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 			file.close();
 
 			if (file.fail()) {
-				req->Status = FILESTATUS::IO_ERROR;
+				req->Status = ToFileStatus(errno);
 				return;
 			}
 
@@ -538,10 +562,11 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 			const auto outModes = std::ios::out | std::ios::binary
 				| (trunc ? std::ios::trunc : std::ios::app);
 
+			errno = 0;
 			std::ofstream file(filePath, outModes);
 
 			if (!file.is_open()) {
-				req->Status = FILESTATUS::IO_ERROR;
+				req->Status = ToFileStatus(errno);
 				return;
 			}
 
@@ -549,7 +574,7 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 			file.close();
 
 			if (file.fail()) {
-				req->Status = FILESTATUS::IO_ERROR;
+				req->Status = ToFileStatus(errno);
 				return;
 			}
 
@@ -684,23 +709,115 @@ inline void ExecuteFileProcessingRequest(PFPRVectorType req) {
 				const auto writeBits = fs::perms::owner_write |
 					fs::perms::group_write |
 					fs::perms::others_write;
-				req->IOData = (status.permissions() & writeBits) == fs::perms::none ? 
+				req->IOData = (status.permissions() & writeBits) == fs::perms::none ?
 					"1" : "0";
 			}
 
 			req->Status = FILESTATUS::SUCCESS;
 			return;
 		}
+		case FPT::Directrory_Create: {
+			const fs::path dirPath(ToPath(req->Path));
+
+			if (dirPath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (fs::exists(dirPath)) {
+				req->Status = FILESTATUS::ALREADY_EXISTS;
+				return;
+			}
+
+			std::error_code ec;
+			fs::create_directory(dirPath, ec);
+
+			req->Status = (ec) ? ToFileStatus(ec) : FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::Directory_Exists:
+		case FPT::Directory_Is: {
+			const fs::path dirPath(ToPath(req->Path));
+
+			if (dirPath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			req->IOData = fs::is_directory(dirPath) ? "1" : "0";
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::Directory_Delete:
+		case FPT::Directory_Delete_Recursive: {
+			const fs::path dirPath(ToPath(req->Path));
+
+			if (dirPath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			const auto status = fs::symlink_status(dirPath);
+
+			if (status.type() == fs::file_type::not_found) {
+				req->Status = FILESTATUS::NOT_FOUND;
+				return;
+			}
+
+			if (!fs::is_directory(status)) {
+				req->Status = FILESTATUS::NOT_A_DIRECTORY;
+				return;
+			}
+
+			if (req->Task == FPT::Directory_Delete_Recursive)
+				fs::remove_all(dirPath);
+			else
+				fs::remove(dirPath);
+
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
+		case FPT::Directory_List:
+		case FPT::Directory_List_Recursive: {
+			const fs::path dirPath(ToPath(req->Path));
+
+			if (dirPath.empty()) {
+				req->Status = FILESTATUS::INVALID_PATH;
+				return;
+			}
+
+			if (!fs::exists(dirPath)) {
+				req->Status = FILESTATUS::NOT_FOUND;
+				return;
+			}
+
+			if (!fs::is_directory(dirPath)) {
+				req->Status = FILESTATUS::NOT_A_DIRECTORY;
+				return;
+			}
+
+			std::vector<std::string> entries;
+
+			if (req->Task == FPT::Directory_List_Recursive) {
+				for (const auto& entry : fs::recursive_directory_iterator(dirPath))
+					entries.push_back(FromPath(entry.path().lexically_relative(dirPath)));
+			}
+			else {
+				for (const auto& entry : fs::directory_iterator(dirPath))
+					entries.push_back(FromPath(entry.path().filename()));
+			}
+
+			req->metaData.Set(entries);
+			req->Status = FILESTATUS::SUCCESS;
+			return;
+		}
 		default:
-			req->Status = FILESTATUS::IO_ERROR;
+			req->Status = FILESTATUS::NOT_SUPPORTED;
 			return;
 		}
 	}
 	catch (const fs::filesystem_error& e) {
-		if (e.code() == std::errc::permission_denied)
-			req->Status = FILESTATUS::PERMISSION_DENIED;
-		else
-			req->Status = FILESTATUS::IO_ERROR;
+		req->Status = ToFileStatus(e.code());
 	}
 	catch (...) {
 		req->Status = FILESTATUS::UNKNOWN_ERROR;
@@ -779,7 +896,9 @@ inline bool RequestedFileProcessCheckEvaluation_Bool(NT_INT requestID) {
 				|| (request.Task != FPT::CheckFileExistence
 					&& request.Task != FPT::CheckFileRegularFile
 					&& request.Task != FPT::CheckReadOnly
-					&& request.Task != FPT::CheckSymobilcLink))
+					&& request.Task != FPT::CheckSymobilcLink
+					&& request.Task != FPT::Directory_Exists
+					&& request.Task != FPT::Directory_Is))
 				return false;
 			NT_INT value = STR_TO_NT_INT_CONV_METHOD(request.IOData);
 			return (bool)(value);
@@ -1083,6 +1202,91 @@ inline fs::file_type RequestedFileType(const NT_INT requestID) {
 	}
 	return fs::file_type::none;
 }
+
+inline NT_INT RequestDirectoryCreate(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::Directrory_Create, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline NT_INT RequestDirectoryExistenceCheck(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::Directory_Exists, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline bool RequestedDirectoryExistenceCheck(NT_INT ID) {
+	return RequestedFileProcessCheckEvaluation_Bool(ID);
+}
+
+inline NT_INT AddGenericDirectoryDeletionRequest(const std::string& path, bool recursive) {
+	NT_INT ID = AddFileProcessingRequest(
+		(recursive) ? FPT::Directory_Delete_Recursive : FPT::Directory_Delete,
+		path
+	);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline NT_INT RequestDirectoryDelete(const std::string& path) {
+	return AddGenericDirectoryDeletionRequest(path, false);
+}
+
+//inline bool RequestedDirectoryDelete(NT_INT ID) {
+//	return RequestedFileProcessCheckEvaluation_Bool(ID);
+//}
+
+inline NT_INT RequestDirectoryDeleteRecursive(const std::string& path) {
+	return AddGenericDirectoryDeletionRequest(path, true);
+}
+
+//inline bool RequestedDirectoryDeleteRecursive(NT_INT ID) {
+//	return RequestedFileProcessCheckEvaluation_Bool(ID);
+//}
+
+inline NT_INT RequestDirectoryListing(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::Directory_List, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline std::vector<std::string> RequestedDirectoryListing(NT_INT ID) {
+	APPLY_RECURSIVE_FILE_PROCESSING_MUTEX;
+	for (size_t i = fileProcessingRequests.size(); i-- > 0;) {
+		if (fileProcessingRequests[i].ID == ID) {
+			if (fileProcessingRequests[i].Status == FILESTATUS::SUCCESS
+				&& (fileProcessingRequests[i].Task == FPT::Directory_List
+					|| fileProcessingRequests[i].Task == FPT::Directory_List_Recursive)) {
+				const auto* result = fileProcessingRequests[i].metaData.Get<std::vector<std::string>>();
+
+				if (result)
+					return *result;
+			}
+		}
+	}
+	return {};
+}
+
+inline NT_INT RequestDirectoryListingRecursive(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::Directory_List_Recursive, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline std::vector<std::string> RequestedDirectoryListingRecursive(NT_INT ID) {
+	return RequestedDirectoryListing(ID);
+}
+
+inline NT_INT RequestDirectoryIsCheck(const std::string& path) {
+	NT_INT ID = AddFileProcessingRequest(FPT::Directory_Is, path);
+	ProcessFileProcessingRequest(ID);
+	return ID;
+}
+
+inline bool RequestedDirectoryIsCheck(NT_INT ID) {
+	return RequestedFileProcessCheckEvaluation_Bool(ID);
+}
+
 
 // Call when you want remove a specific record
 inline void ReleaseFileProcessingRequest(NT_INT requestID) {
