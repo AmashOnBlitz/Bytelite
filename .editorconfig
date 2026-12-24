@@ -1,8 +1,7 @@
 root = true
 
-[*.{cpp,h,hpp,c}]
-indent_style = tab
-
-[*.{cmake,txt,json,md,byt}]
-indent_style = space
-indent_size = 4
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
