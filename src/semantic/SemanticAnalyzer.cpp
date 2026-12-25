@@ -2908,12 +2908,12 @@ const Type* SemanticAnalyzer::CheckArrayMethod(
 	}
 	if (name == "push") {
 		if (!want(1)) return mTypes.Error();
-		if (argTypes[0] != elementType && !(argTypes[0]->IsNumeric() && elementType->IsNumeric())) {
+		if (IsError(argTypes[0])) return mTypes.Error();
+		if (!Coerce(call.args[0], elementType)) {
 			Error(call.args[0]->line, call.args[0]->column,
 				  "push needs a " + elementType->name + ", but got " + argTypes[0]->name);
 			return mTypes.Error();
 		}
-		Coerce(call.args[0], elementType);
 		return mTypes.ArrayOf(elementType);
 	}
 	if (name == "pop") {
@@ -2927,12 +2927,12 @@ const Type* SemanticAnalyzer::CheckArrayMethod(
 				  "insert index must be Int, but got " + argTypes[0]->name);
 			return mTypes.Error();
 		}
-		if (argTypes[1] != elementType && !(argTypes[1]->IsNumeric() && elementType->IsNumeric())) {
+		if (IsError(argTypes[1])) return mTypes.Error();
+		if (!Coerce(call.args[1], elementType)) {
 			Error(call.args[1]->line, call.args[1]->column,
 				  "insert needs a " + elementType->name + ", but got " + argTypes[1]->name);
 			return mTypes.Error();
 		}
-		Coerce(call.args[1], elementType);
 		return mTypes.ArrayOf(elementType);
 	}
 	if (name == "remove") {
