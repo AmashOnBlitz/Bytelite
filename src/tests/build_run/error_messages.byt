@@ -1,0 +1,33 @@
+Struct NotFound { var message: String; var path: String; }
+Class AuthError { var message: String; var code: Int; fn init(c: Int) { self.code = c; self.message = "auth needed"; } }
+
+fn main() -> Int
+{
+	try { throw "disk on fire"; }
+	catch (e) {
+		print(e.message);
+		print(e);
+		print("direct: ${e.message}");
+		print("string: ${e}");
+		var saved: Error = e;
+		print(saved.message);
+	}
+
+	try { throw NotFound { message: "missing file", path: "/x" }; }
+	catch (e: NotFound) {
+		print(e.message);
+		print(e);
+		print("at ${e.path}: ${e.message}");
+	}
+
+	try { throw AuthError(403); }
+	catch (e) {
+		print("caught ${e.message}");
+	}
+
+	try { var x: Int = 1 / 0; print(x); }
+	catch (e) { print(e.message); }
+
+	print("ERROR MESSAGE TESTS PASSED");
+	return 0;
+}

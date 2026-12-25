@@ -632,7 +632,7 @@ StatementPointer Parser::ParseTry()
         }
 
         if (catches.empty())
-                Fail(kw, "'try' needs at least one 'catch (e: Type)' clause");
+				Fail(kw, "'try' needs at least one 'catch' clause");
 
         StatementPointer finallyBody;
         if (MatchAny({ TokenType::KwFinally })) {

@@ -421,6 +421,22 @@ set_target_properties(bytevite_runtime PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 
+add_executable(bytevite_error_test
+    src/tests/runtime/ErrorRuntimeTest.cpp
+)
+
+target_link_libraries(bytevite_error_test PRIVATE bytevite_runtime)
+
+target_include_directories(bytevite_error_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+set_target_properties(bytevite_error_test PROPERTIES
+    CXX_STANDARD ${CMAKE_CXX_STANDARD}
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+
 if (MSVC)
     target_compile_options(bytevite_runtime PRIVATE
         $<$<CONFIG:Release>:/O2>
@@ -984,42 +1000,75 @@ set_tests_properties(installed_compiler_runs PROPERTIES
     ENVIRONMENT "${BYTELET_TEST_ENV}")
 	bytevite_build_run_test(br_try_catch_full
     "src/tests/build_run/try_catch_full.byt" 0
-    "== 1: simple catch ==
-caught string: plain string
-== 2: typed catch picks right clause ==
-NotFound at /x
-== 3: class exception ==
-auth code 401
-== 4: catch-all rethrows unknown ==
-outer caught /x
-== 5: runtime error becomes exception ==
-caught panic: runtime error: division by zero
-== 6: finally runs ==
-finally 1
-== 7: finally after catch ==
-in catch
-in finally
-== 8: nested try ==
-outer got re-thrown
-== 9: propagation through fn ==
+    "== 1: a thrown string becomes an Error ==
+caught: plain string
+== 2: print and interpolation take the message ==
+plain string
+plain string
+== 3: catch (e: String) fetches the message ==
+text: plain string
+== 4: a typed catch keeps the fields ==
+missing file at /x
+== 5: catch (e: String) fetches a custom message ==
+missing file
+== 6: a class exception ==
+auth 401: auth needed
+== 7: the catch-all reads the custom message ==
+all: missing file
+== 8: first match wins ==
+string clause
+== 9: a runtime error becomes an Error ==
+panic: runtime error: division by zero
+== 10: a runtime error through catch (e: String) ==
+panic: runtime error: index out of range
+== 11: catch (e: Error) matches strings and panics ==
+error: plain string
+error: runtime error: division by zero
+== 12: catch (e: Error) skips a custom error ==
+got: missing file
+== 13: no clause matches, the outer try gets it ==
+outer: /x
+== 14: propagation through fn ==
 propagated: plain string
-== 10: order matters - first match wins ==
-generic got it
-== 11: return from try runs finally ==
+== 15: return from try runs finally ==
 finally-on-return
 r=42
-== 12: break/continue unwind frames ==
-h=137
-== 13: catch-all catches structs and panics ==
-all got struct
-all got panic: runtime error: division by zero
-ALL 13 DONE
+== 16: break and continue unwind frames ==
+h=24
+ALL 16 DONE
 "
 )
 
 bytevite_build_run_test(br_try_catch_deep
     "src/tests/build_run/try_catch_deep.byt" 0
-    "hits=3\nDEEP TRY TESTS PASSED\n"
+    "runtime error: division by zero
+runtime error: index out of range
+text
+hits=3
+DEEP TRY TESTS PASSED
+"
+)
+
+bytevite_build_run_test(br_error_messages
+    "src/tests/build_run/error_messages.byt" 0
+    "disk on fire
+disk on fire
+direct: disk on fire
+string: disk on fire
+disk on fire
+missing file
+missing file
+at /x: missing file
+caught auth needed
+runtime error: division by zero
+ERROR MESSAGE TESTS PASSED
+"
+)
+
+bytevite_build_run_test(br_uncaught_error
+    "src/tests/build_run/uncaught_error.byt" 70
+    "before
+"
 )
 
 bytevite_error_test(err_try_catch_errors
@@ -1029,6 +1078,17 @@ bytevite_error_test(err_try_catch_errors
 bytevite_error_test(err_try_catch_parse
     "src/tests/errors/try_catch_parse.byt"
     "src/tests/errors/try_catch_parse.expected")
+
+bytevite_error_test(err_throw_errors
+    "src/tests/errors/throw_errors.byt"
+    "src/tests/errors/throw_errors.expected")
+
+add_test(NAME error_runtime_cases
+    COMMAND ${CMAKE_COMMAND}
+        -DTEST_EXE=$<TARGET_FILE:bytevite_error_test>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunErrorRuntimeTest.cmake
+)
+set_tests_properties(error_runtime_cases PROPERTIES ENVIRONMENT "${BYTELET_TEST_ENV}")
 
 add_test(NAME native_narrow_warns
     COMMAND ${BYTELET_CLI_NAME} build ${CMAKE_CURRENT_SOURCE_DIR}/src/tests/narrow/native_narrow.byt --emit-ir

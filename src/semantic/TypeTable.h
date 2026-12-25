@@ -36,6 +36,10 @@ public:
 	{
 		return mNull;
 	}
+		const Type* ErrorType() const
+		{
+				return mErrorType;
+		}
 
 	const Type* ArrayOf(const Type* element);
 	const Type* FunctionOf(
@@ -71,6 +75,7 @@ private:
 	Type* mBool;
 	Type* mString;
 	Type* mNull;
+		Type* mErrorType;
 };
 
 #endif // !TYPETABLE_H

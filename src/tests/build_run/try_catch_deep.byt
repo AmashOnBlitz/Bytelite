@@ -9,9 +9,9 @@ fn thrower(kind: Int) -> Int
 fn main() -> Int
 {
     var hits: Int = 0;
-    try { thrower(4); } catch (e) { hits++; }
-    try { thrower(6); } catch (e) { hits++; }
-    try { thrower(0); } catch (e) { hits++; }
+    try { thrower(4); } catch (e) { hits = hits + 1; print(e.message); }
+    try { thrower(6); } catch (e: String) { hits = hits + 1; print(e); }
+    try { thrower(0); } catch (e) { hits = hits + 1; print(e.message); }
     print("hits=${hits}");
     if (hits == 3) { print("DEEP TRY TESTS PASSED"); return 0; }
     return 1;

@@ -41,6 +41,29 @@ namespace {
 
 	BlException gException;
 	BlException* gActive = nullptr;
+
+		BlError* MakeError(BlString* message)
+		{
+				auto* error = static_cast<BlError*>(bl_alloc(static_cast<long long>(sizeof(BlError))));
+				error->message = message;
+				return error;
+		}
+
+		[[noreturn]] void RaiseException(void* value, BlError* error, const char* kind)
+		{
+				std::cout.flush();
+				gException.value = value;
+				gException.error = error;
+				gException.kind = kind;
+				gException.line = bl_line;
+				gActive = &gException;
+				bl_active_exception = &gException;
+				if (gFrameCount == 0) {
+						std::cerr << "uncaught exception: " << View(error->message) << "\n";
+						std::exit(70);
+				}
+				longjmp(gFrames[gFrameCount - 1].buffer, 1);
+		}
 }
 
 extern "C" {
@@ -50,19 +73,16 @@ extern "C" {
 
 	[[noreturn]] void bl_panic(const char* message, int line)
 	{
+				if (gFrameCount == 0) {
 		std::cout.flush();
-		if (gFrameCount > 0) {
-			gException.value = MakeString(std::string(message));
-			gException.kind = "String";
-			gException.line = line;
-			gException.isPanic = true;
-			gActive = &gException;
-			bl_active_exception = &gException;
-			longjmp(gFrames[gFrameCount - 1].buffer, 1);
-		}
 		std::cerr << "runtime error: " << message << " (line " << line << ")\n";
 		std::exit(70);
 	}
+
+				BlString* text = MakeString(std::string("runtime error: ") + message);
+				BlError* error = MakeError(text);
+				RaiseException(error, error, "Error");
+		}
 
 	[[noreturn]] void bl_native_panic(const char* message)
 	{
@@ -426,48 +446,25 @@ extern "C" {
 			gFrameCount = 0;
 	}
 
-	[[noreturn]] void bl_throw_string(void* value, const char* kind)
+		[[noreturn]] void bl_throw_error(BlString* message)
 	{
-		std::cout.flush();
-		gException.value = value;
-		gException.kind = kind;
-		gException.line = bl_line;
-		gException.isPanic = false;
-		gActive = &gException;
-		bl_active_exception = &gException;
-		if (gFrameCount == 0) {
-			std::cerr << "uncaught exception: " << View(static_cast<BlString*>(value)) << "\n";
-			std::exit(70);
-		}
-		longjmp(gFrames[gFrameCount - 1].buffer, 1);
+				BlError* error = MakeError(message);
+				RaiseException(error, error, "Error");
 	}
 
-	[[noreturn]] void bl_throw_boxed(void* value, const char* kind)
+		[[noreturn]] void bl_throw_value(void* value, const char* kind, BlString* message)
 	{
-		std::cout.flush();
-		gException.value = value;
-		gException.kind = kind;
-		gException.line = bl_line;
-		gException.isPanic = false;
-		gActive = &gException;
-		bl_active_exception = &gException;
-		if (gFrameCount == 0) {
-			std::cerr << "uncaught exception\n";
-			std::exit(70);
-		}
-		longjmp(gFrames[gFrameCount - 1].buffer, 1);
+				RaiseException(value, MakeError(message), kind);
 	}
 
 	[[noreturn]] void bl_rethrow()
 	{
 		std::cout.flush();
 		if (gFrameCount == 0) {
-			if (gActive && gActive->kind[0] == 'S' && std::strcmp(gActive->kind, "String") == 0) {
-				std::cerr << "uncaught exception: " << View(static_cast<BlString*>(gActive->value)) << "\n";
-			}
-			else {
+						if (gActive)
+								std::cerr << "uncaught exception: " << View(gActive->error->message) << "\n";
+						else
 				std::cerr << "uncaught exception\n";
-			}
 			std::exit(70);
 		}
 		longjmp(gFrames[gFrameCount - 1].buffer, 1);
@@ -478,15 +475,16 @@ extern "C" {
 		return gActive ? gActive->value : nullptr;
 	}
 
+		BlError* bl_current_error()
+		{
+				return gActive ? gActive->error : nullptr;
+		}
+
 	BlString* bl_exception_text()
 	{
 		if (!gActive)
 			return MakeString("");
-		if (gActive->isPanic)
-			return MakeString("runtime error: " + std::string(View(static_cast<BlString*>(gActive->value))));
-		if (std::strcmp(gActive->kind, "String") == 0)
-			return static_cast<BlString*>(gActive->value);
-		return MakeString(std::string(gActive->kind) + " exception");
+				return gActive->error->message;
 	}
 
 	bool bl_exception_matches(const char* kind)

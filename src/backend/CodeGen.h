@@ -69,6 +69,12 @@ private:
 		int line,
 		int column
 	);
+		llvm::Value* MessageOf(
+				const Type* type,
+				llvm::Value* value,
+				int line,
+				int column
+		);
 	llvm::Value* ArrayText(
 		llvm::Value* array,
 		const Type* type,

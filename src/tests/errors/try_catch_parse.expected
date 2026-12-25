@@ -1,1 +1,1 @@
-3:5 'try' needs at least one 'catch (e: Type)' clause
+3:5 'try' needs at least one 'catch' clause

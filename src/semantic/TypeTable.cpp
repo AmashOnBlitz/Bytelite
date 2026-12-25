@@ -17,6 +17,8 @@ TypeTable::TypeTable()
 	mBool = Make(TypeKind::Bool, "Bool");
 	mString = Make(TypeKind::String, "String");
 	mNull = Make(TypeKind::Null, "Null");
+		mErrorType = Make(TypeKind::Class, "Error");
+		AddField(mErrorType, "message", mString, true);
 }
 
 const Type* TypeTable::ArrayOf(const Type* element)

@@ -1,0 +1,5 @@
+fn main() -> Int
+{
+	print("before");
+	throw "disk on fire";
+}

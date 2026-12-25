@@ -1,0 +1,11 @@
+Struct NoMessage { var code: Int; }
+Struct Fine { var message: String; }
+
+fn main() -> Int
+{
+	try { throw NoMessage { code: 1 }; } catch (e) { }
+	try { throw Fine { message: "ok" }; } catch (e) { print("never"); }
+	try { throw 42; } catch (e) { }
+	try { throw [1, 2]; } catch (e) { }
+	return 0;
+}

@@ -1828,17 +1828,20 @@ void SemanticAnalyzer::CheckTry(TryStatement& stmt)
 
                 PushScope();
 
-                const Type* catchType = mTypes.String();
-                if (!clause.typeName.empty() && clause.typeName != "String") {
+				const Type* catchType = mTypes.ErrorType();
+				if (clause.typeName == "String") {
+						catchType = mTypes.String();
+				}
+				else if (!clause.typeName.empty()) {
                         catchType = ResolveType(clause.typeName, clause.line, clause.column, false);
                         if (IsError(catchType)) {
                                 PopScope();
                                 catchOutcomes.push_back({ mAssigned, false });
                                 continue;
                         }
-                        if (!catchType->IsUserType()) {
+						if (!catchType->IsUserType() || !HasMessageField(catchType)) {
                                 Error(clause.line, clause.column,
-                                          "catch type '" + catchType->name + "' is not an exception; an exception is a String or a Class");
+										  "catch type '" + catchType->name + "' is not an exception; an exception is a String or a Struct or a Class with a String field 'message'");
                         }
                 }
                 clause.type = catchType;
@@ -1898,12 +1901,20 @@ void SemanticAnalyzer::CheckThrow(ThrowStatement& stmt)
                 mReachable = false;
                 return;
         }
+		if (valueType == mTypes.String()) {
+				mReachable = false;
+				return;
+		}
         if (valueType == mTypes.Void()) {
                 Error(stmt.value->line, stmt.value->column, "a Void value can't be thrown");
         }
-        else if (valueType != mTypes.String() && !valueType->IsUserType()) {
+		else if (!valueType->IsUserType()) {
+				Error(stmt.value->line, stmt.value->column,
+						  "cannot throw a " + valueType->name + "; an exception is a String or a Struct or a Class with a String field 'message'");
+		}
+		else if (!HasMessageField(valueType)) {
                 Error(stmt.value->line, stmt.value->column,
-                          "cannot throw a " + valueType->name + "; an exception is a String or a Class");
+						  "a thrown " + valueType->name + " needs a String field 'message'; print and catch (e: String) use it");
         }
         mReachable = false;
 }
@@ -2627,8 +2638,8 @@ const Type* SemanticAnalyzer::CallByName(
 		const Type* argType = argTypes[0];
 		const Type* plain = argType->kind == TypeKind::Nullable ? argType->GetUnderlying() : argType;
 
-		if (plain->kind == TypeKind::Array &&
-			ResolveCall(VisibleFunctions(name, library), argTypes).status == ResolveStatus::NoMatch)
+				if (plain->kind == TypeKind::Array || HasMessageField(plain)) {
+						if (ResolveCall(VisibleFunctions(name, library), argTypes).status == ResolveStatus::NoMatch)
 		{
 			const FunctionSymbol* converter = nullptr;
 			if (!TextConverter(argType, converter)) {
@@ -2648,6 +2659,7 @@ const Type* SemanticAnalyzer::CallByName(
 			return CallByName(call, name, library, { mTypes.String() }, true);
 		}
 	}
+		}
 
 	std::vector<const FunctionSymbol*> pool = VisibleFunctions(name, library);
 	if (!call.typeArgs.empty()) pool.clear();
@@ -3143,6 +3155,9 @@ bool SemanticAnalyzer::TextConverter(const Type* type, const FunctionSymbol*& co
 	if (!type->IsUserType())
 		return false;
 
+		if (HasMessageField(type))
+				return true;
+
 	std::vector<const FunctionSymbol*> pool = VisibleFunctions("toString", "");
 	ResolveResult result = ResolveCall(pool, { type });
 	if (result.status != ResolveStatus::Found || result.function->returnType != mTypes.String())
@@ -3150,6 +3165,15 @@ bool SemanticAnalyzer::TextConverter(const Type* type, const FunctionSymbol*& co
 
 	converter = result.function;
 	return true;
+}
+
+bool SemanticAnalyzer::HasMessageField(const Type* type) const
+{
+		for (const FieldInfo& field : type->fields) {
+				if (field.name == "message" && field.type == mTypes.String())
+						return true;
+		}
+		return false;
 }
 
 const Type* SemanticAnalyzer::CheckIndex(IndexExpr& index)
@@ -3444,6 +3468,9 @@ const Type* SemanticAnalyzer::CheckInterpolated(InterpolatedExpr& interp)
 				continue;
 
 			if (underlying->IsUserType()) {
+								if (HasMessageField(underlying))
+										continue;
+
 				std::vector<const FunctionSymbol*> pool = VisibleFunctions("toString", "");
 				ResolveResult result = ResolveCall(pool, { underlying });
 				if (result.status == ResolveStatus::Found && result.function->returnType == mTypes.String()) {
@@ -3466,6 +3493,9 @@ const Type* SemanticAnalyzer::CheckInterpolated(InterpolatedExpr& interp)
 		}
 
 		if (type->IsUserType()) {
+						if (HasMessageField(type))
+								continue;
+
 			std::vector<const FunctionSymbol*> pool = VisibleFunctions("toString", "");
 			ResolveResult result = ResolveCall(pool, { type });
 			if (result.status == ResolveStatus::Found && result.function->returnType == mTypes.String()) {

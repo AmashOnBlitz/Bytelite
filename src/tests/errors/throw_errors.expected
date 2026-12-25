@@ -1,0 +1,3 @@
+6:17 a thrown NoMessage needs a String field 'message'; print and catch (e: String) use it
+8:17 cannot throw a Int; an exception is a String or a Struct or a Class with a String field 'message'
+9:17 cannot throw a Int[]; an exception is a String or a Struct or a Class with a String field 'message'

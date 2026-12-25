@@ -1242,23 +1242,25 @@ void CodeGen::EmitThrow(const ThrowStatement& stmt)
         if (thrownType == mTypes.String()) {
                 mBuilder.CreateCall(
                         mModule->getOrInsertFunction(
-                                "bl_throw_string",
-                                llvm::FunctionType::get(mBuilder.getVoidTy(), { ptr, ptr }, false)
+								"bl_throw_error",
+								llvm::FunctionType::get(mBuilder.getVoidTy(), { ptr }, false)
                         ),
-                        { value, mBuilder.CreateGlobalString("String") }
+						{ value }
                 );
         }
         else if (thrownType->kind == TypeKind::Class) {
+				llvm::Value* message = MessageOf(thrownType, value, stmt.line, stmt.column);
                 mBuilder.CreateCall(
                         mModule->getOrInsertFunction(
-                                "bl_throw_string",
-                                llvm::FunctionType::get(mBuilder.getVoidTy(), { ptr, ptr }, false)
+								"bl_throw_value",
+								llvm::FunctionType::get(mBuilder.getVoidTy(), { ptr, ptr, ptr }, false)
                         ),
-                        { value, mBuilder.CreateGlobalString(thrownType->name) }
+						{ value, mBuilder.CreateGlobalString(thrownType->name), message }
                 );
         }
         else {
                 llvm::StructType* structType = StructFor(thrownType, stmt.line, stmt.column);
+				llvm::Value* message = MessageOf(thrownType, value, stmt.line, stmt.column);
                 llvm::Value* exception = mBuilder.CreateCall(
                         mModule->getOrInsertFunction(
                                 "bl_alloc",
@@ -1269,10 +1271,10 @@ void CodeGen::EmitThrow(const ThrowStatement& stmt)
                 mBuilder.CreateStore(value, exception);
                 mBuilder.CreateCall(
                         mModule->getOrInsertFunction(
-                                "bl_throw_boxed",
-                                llvm::FunctionType::get(mBuilder.getVoidTy(), { ptr, ptr }, false)
+								"bl_throw_value",
+								llvm::FunctionType::get(mBuilder.getVoidTy(), { ptr, ptr, ptr }, false)
                         ),
-                        { exception, mBuilder.CreateGlobalString(thrownType->name) }
+						{ exception, mBuilder.CreateGlobalString(thrownType->name), message }
                 );
         }
         mBuilder.CreateUnreachable();
@@ -1359,37 +1361,56 @@ void CodeGen::EmitTry(const TryStatement& stmt)
         for (std::size_t i = 0; i < stmt.catches.size(); i++) {
                 const CatchClause& clause = stmt.catches[i];
                 const bool catchAll = clause.typeName.empty();
-                const Type* catchType = clause.type ? clause.type : mTypes.String();
+				const Type* catchType = clause.type ? clause.type : mTypes.ErrorType();
 
                 llvm::BasicBlock* current = nextBlock;
                 llvm::BasicBlock* handleBlock = Block("catch.body");
                 nextBlock = Block("catch.next");
 
                 mBuilder.SetInsertPoint(current);
+				if (catchAll || catchType == mTypes.String()) {
+						mBuilder.CreateBr(handleBlock);
+				}
+				else {
                 llvm::Value* matches = mBuilder.CreateCall(
                         mModule->getOrInsertFunction(
                                 "bl_exception_matches",
                                 llvm::FunctionType::get(mBuilder.getInt1Ty(), { ptr }, false)
                         ),
-                        { mBuilder.CreateGlobalString(catchAll ? std::string() : catchType->name) }
+								{ mBuilder.CreateGlobalString(catchType->name) }
                 );
                 mBuilder.CreateCondBr(matches, handleBlock, nextBlock);
+				}
 
                 mBuilder.SetInsertPoint(handleBlock);
 
                 llvm::Type* valueTy = LowerType(catchType, clause.line, clause.column);
                 llvm::AllocaInst* slot = EntryAlloca(valueTy, clause.name);
                 if (catchAll) {
-                        llvm::Value* text = mBuilder.CreateCall(
+						mBuilder.CreateStore(
+								mBuilder.CreateCall(
+										mModule->getOrInsertFunction(
+												"bl_current_error",
+												llvm::FunctionType::get(mBuilder.getPtrTy(), { }, false)
+										),
+										{ }
+								),
+								slot
+						);
+				}
+				else if (catchType == mTypes.String()) {
+						mBuilder.CreateStore(
+								mBuilder.CreateCall(
                                 mModule->getOrInsertFunction(
                                         "bl_exception_text",
                                         llvm::FunctionType::get(mBuilder.getPtrTy(), { }, false)
                                 ),
                                 { }
+								),
+								slot
                         );
-                        mBuilder.CreateStore(text, slot);
                 }
-                else if (catchType == mTypes.String() || catchType->kind == TypeKind::Class)
+				else if (catchType->kind == TypeKind::Class)
                         mBuilder.CreateStore(exception, slot);
                 else
                         mBuilder.CreateStore(mBuilder.CreateLoad(valueTy, exception), slot);
@@ -2208,6 +2229,17 @@ llvm::Value* CodeGen::ValueText(
 			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Int", ptr, { mBuilder.getInt64Ty() }), { value });
 		if (type == mTypes.Float())
 			return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Float", ptr, { mBuilder.getDoubleTy() }), { value });
+
+				bool hasMessage = false;
+				for (const FieldInfo& field : type->fields) {
+						if (field.name == "message" && field.type == mTypes.String()) {
+								hasMessage = true;
+								break;
+						}
+				}
+				if (hasMessage)
+						return MessageOf(type, value, line, column);
+
 		return mBuilder.CreateCall(RuntimeFunction("prelude__toString__Bool", ptr, { mBuilder.getInt1Ty() }), { value });
 	}
 
@@ -2233,6 +2265,36 @@ llvm::Value* CodeGen::ValueText(
 	phi->addIncoming(nullText, nullBlock);
 	phi->addIncoming(valueText, valueEnd);
 	return phi;
+}
+
+llvm::Value* CodeGen::MessageOf(
+		const Type* type,
+		llvm::Value* value,
+		int line,
+		int column)
+{
+		unsigned fieldIndex = static_cast<unsigned>(type->fields.size());
+		for (std::size_t i = 0; i < type->fields.size(); i++) {
+				if (type->fields[i].name == "message" && type->fields[i].type == mTypes.String()) {
+						fieldIndex = static_cast<unsigned>(i);
+						break;
+				}
+		}
+		if (fieldIndex >= type->fields.size())
+				Unsupported(line, column, "a type without a String field 'message'");
+
+		llvm::StructType* structType = StructFor(type, line, column);
+		auto mapIt = mStructFieldIndexMap.find(type);
+		if (mapIt != mStructFieldIndexMap.end() && fieldIndex < mapIt->second.size())
+				fieldIndex = mapIt->second[fieldIndex];
+
+		if (type->kind == TypeKind::Class) {
+				return mBuilder.CreateLoad(
+						mBuilder.getPtrTy(),
+						mBuilder.CreateStructGEP(structType, value, fieldIndex)
+				);
+		}
+		return mBuilder.CreateExtractValue(value, fieldIndex);
 }
 
 llvm::Value* CodeGen::ArrayText(

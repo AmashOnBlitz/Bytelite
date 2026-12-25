@@ -1,1 +1,1 @@
-4:5 catch type 'Int' is not an exception; an exception is a String or a Class
+4:5 catch type 'Int' is not an exception; an exception is a String or a Struct or a Class with a String field 'message'

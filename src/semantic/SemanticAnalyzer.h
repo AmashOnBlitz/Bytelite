@@ -188,6 +188,7 @@ private:
 	);
 	bool CanCompare(const Type* type, const FunctionSymbol*& equals);
 	bool TextConverter(const Type* type, const FunctionSymbol*& converter);
+		bool HasMessageField(const Type* type) const;
 	const Type* CheckIndex(IndexExpr& index);
 	const Type* CheckArray(ArrayExpr& array, const Type* expected);
 	const Type* CheckMember(MemberExpr& member);

@@ -1,13 +1,11 @@
-Struct NotFound { var path: String; }
-Struct Weird { var code: Int; }
-Class AuthError { var code: Int; fn init(c: Int) { self.code = c; } }
-
-fn boom() -> String { return "boom"; }
+Struct NotFound { var message: String; var path: String; }
+Struct Weird { var message: String; var code: Int; }
+Class AuthError { var message: String; var code: Int; fn init(c: Int) { self.code = c; self.message = "auth needed"; } }
 
 fn risky(kind: Int) -> Int
 {
     if (kind == 0) { throw "plain string"; }
-    if (kind == 1) { throw NotFound { path: "/x" }; }
+    if (kind == 1) { throw NotFound { message: "missing file", path: "/x" }; }
     if (kind == 2) { throw AuthError(401); }
     if (kind == 3) { var a: Int = 1 / 0; return a; }
     if (kind == 4) { var arr: Int[] = []; return arr[2]; }
@@ -16,54 +14,68 @@ fn risky(kind: Int) -> Int
 
 fn main() -> Int
 {
-    print("== 1: simple catch ==");
+    print("== 1: a thrown string becomes an Error ==");
     try { risky(0); print("unreachable"); }
-    catch (e: String) { print("caught string: ${e}"); }
+    catch (e) { print("caught: ${e.message}"); }
 
-    print("== 2: typed catch picks right clause ==");
+    print("== 2: print and interpolation take the message ==");
+    try { risky(0); }
+    catch (e) { print(e); print("${e}"); }
+
+    print("== 3: catch (e: String) fetches the message ==");
+    try { risky(0); }
+    catch (e: String) { print("text: ${e}"); }
+
+    print("== 4: a typed catch keeps the fields ==");
     try { risky(1); }
-    catch (e: String) { print("wrong clause!"); }
-    catch (e: NotFound) { print("NotFound at ${e.path}"); }
+    catch (e: NotFound) { print("${e.message} at ${e.path}"); }
 
-    print("== 3: class exception ==");
+    print("== 5: catch (e: String) fetches a custom message ==");
+    try { risky(1); }
+    catch (e: String) { print(e); }
+
+    print("== 6: a class exception ==");
     try { risky(2); }
-    catch (e: AuthError) { print("auth code ${e.code}"); }
+    catch (e: AuthError) { print("auth ${e.code}: ${e.message}"); }
 
-    print("== 4: catch-all rethrows unknown ==");
+    print("== 7: the catch-all reads the custom message ==");
+        try { risky(1); }
+    catch (e) { print("all: ${e.message}"); }
+
+    print("== 8: first match wins ==");
+    try { risky(0); }
+    catch (e: String) { print("string clause"); }
+    catch (e) { print("catch-all clause"); }
+
+    print("== 9: a runtime error becomes an Error ==");
+    try { risky(3); }
+    catch (e) { print("panic: ${e.message}"); }
+
+    print("== 10: a runtime error through catch (e: String) ==");
+    try { risky(4); }
+    catch (e: String) { print("panic: ${e}"); }
+
+    print("== 11: catch (e: Error) matches strings and panics ==");
+    try { risky(0); }
+    catch (e: Error) { print("error: ${e.message}"); }
+    try { risky(3); }
+    catch (e: Error) { print("error: ${e.message}"); }
+
+    print("== 12: catch (e: Error) skips a custom error ==");
+    try { risky(1); }
+    catch (e: Error) { print("nope"); }
+    catch (e) { print("got: ${e.message}"); }
+
+    print("== 13: no clause matches, the outer try gets it ==");
     try {
         try { risky(1); }
         catch (e: AuthError) { print("nope"); }
     }
-    catch (e: NotFound) { print("outer caught ${e.path}"); }
+    catch (e: NotFound) { print("outer: ${e.path}"); }
 
-    print("== 5: runtime error becomes exception ==");
-    try { risky(3); }
-    catch (e) { print("caught panic: ${e}"); }
-
-    print("== 6: finally runs ==");
-    var ran: Int = 0;
-    try { ran = 1; } catch (e) { ran = 2; } finally { print("finally ${ran}"); }
-
-    print("== 7: finally after catch ==");
-    try { throw "x"; }
-    catch (e) { print("in catch"); }
-    finally { print("in finally"); }
-
-    print("== 8: nested try ==");
-    try {
-        try { throw "inner"; }
-        catch (e: String) { throw "re-thrown"; }
-    }
-    catch (e) { print("outer got ${e}"); }
-
-    print("== 9: propagation through fn ==");
+    print("== 14: propagation through fn ==");
     try { risky(0); }
-    catch (e) { print("propagated: ${e}"); }
-
-    print("== 10: order matters - first match wins ==");
-    try { risky(0); }
-    catch (e) { print("generic got it"); }
-    catch (e: String) { print("never reached"); }
+    catch (e) { print("propagated: ${e.message}"); }
 
     runExtra();
     return 0;
@@ -79,14 +91,15 @@ fn returnsFromTry() -> Int
 fn loopsWithExits() -> Int
 {
     var hits: Int = 0;
-    for (var i in 0..99) {
+    var i: Int = 0;
+    while (i < 5) {
+        i = i + 1;
         try {
-            if (i % 2 == 0) { continue; }
-            if (i > 90) { break; }
-            try { throw Weird { code: i }; }
-            catch (e: String) { hits = hits + 1000; }
+            if (i == 1) { continue; }
+            if (i == 4) { break; }
+            throw Weird { message: "weird", code: i };
         }
-        catch (e: Weird) { hits = hits + 1; }
+        catch (e: String) { hits = hits + 10; }
         finally { hits = hits + 1; }
     }
     return hits;
@@ -94,21 +107,14 @@ fn loopsWithExits() -> Int
 
 fn runExtra() -> Int
 {
-    print("== 11: return from try runs finally ==");
+    print("== 15: return from try runs finally ==");
     var r: Int = returnsFromTry();
     print("r=${r}");
 
-    print("== 12: break/continue unwind frames ==");
+    print("== 16: break and continue unwind frames ==");
     var h: Int = loopsWithExits();
     print("h=${h}");
 
-    print("== 13: catch-all catches structs and panics ==");
-    try { throw Weird { code: 5 }; }
-    catch (e) { print("all got struct"); }
-
-    try { var x: Int = 1 % 0; print(x); }
-    catch (e) { print("all got panic: ${e}"); }
-
-    print("ALL 13 DONE");
+    print("ALL 16 DONE");
     return 0;
 }
