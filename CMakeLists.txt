@@ -981,7 +981,8 @@ add_test(NAME installed_compiler_runs
 )
 set_tests_properties(installed_compiler_runs PROPERTIES
     PASS_REGULAR_EXPRESSION "INSTALLED_PASS"
-    ENVIRONMENT "${BYTELET_TEST_ENV}")bytevite_build_run_test(br_try_catch_full
+    ENVIRONMENT "${BYTELET_TEST_ENV}")
+	bytevite_build_run_test(br_try_catch_full
     "src/tests/build_run/try_catch_full.byt" 0
     "== 1: simple catch ==
 caught string: plain string
