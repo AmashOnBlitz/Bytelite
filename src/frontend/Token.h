@@ -95,6 +95,9 @@ enum class TokenType {
         KwFinally,
         KwThrow,
 
+	KwRef,
+	KwFunction,
+
 	StringStart,
 	StringMiddle,
 	StringEnd
@@ -202,6 +205,9 @@ inline const char* TokenTypeName(TokenType type) {
         case TokenType::KwCatch:         return "KwCatch";
         case TokenType::KwFinally:       return "KwFinally";
         case TokenType::KwThrow:         return "KwThrow";
+
+	case TokenType::KwRef:           return "KwRef";
+	case TokenType::KwFunction:      return "KwFunction";
 
 	case TokenType::StringStart:   return "StringStart";
 	case TokenType::StringMiddle:  return "StringMiddle";

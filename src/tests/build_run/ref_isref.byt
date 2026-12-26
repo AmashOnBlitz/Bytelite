@@ -1,0 +1,64 @@
+fn bump(ref value: Int) -> Void
+{
+	value = value + 1;
+}
+
+fn copy(value: Int) -> Int
+{
+	return value;
+}
+
+var globalValue = 100;
+ref globalAlias = globalValue;
+
+Struct Point
+{
+	var x: Int;
+	var y: Int;
+}
+
+fn main() -> Int
+{
+	var local = 1;
+	ref alias = local;
+
+	print(isRef(alias));
+	print(isRef(local));
+
+	alias = 50;
+	print(local);
+
+	bump(alias);
+	print(local);
+
+	local = 7;
+	print(alias);
+
+	ref second = alias;
+	second = 99;
+	print(local);
+	print(isRef(second));
+
+	print(isRef(globalAlias));
+	print(isRef(globalValue));
+	globalAlias = 5;
+	print(globalValue);
+	print(globalAlias);
+
+	var point = Point(1, 2);
+	ref xAlias = point.x;
+	xAlias = 40;
+	print(point.x);
+
+	var items = [1, 2, 3];
+	ref item = items[1];
+	item = 20;
+	print(items[1]);
+
+	var copyValue = 1;
+	ref copyAlias = copyValue;
+	print(isRef(copyValue));
+	print(isRef(copyAlias));
+	print(copy(copyAlias));
+	return 0;
+}

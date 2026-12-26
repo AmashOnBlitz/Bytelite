@@ -978,6 +978,26 @@ bytevite_build_run_test(br_let_arrays
     "2\n3\n1\ntrue\n"
 )
 
+bytevite_build_run_test(br_ref_params
+    "src/tests/build_run/ref_params.byt" 0
+    "6\n2\n1\n105\n5\n90\n80\n9\n9\n42\ntrue\nfalse\n7\n8\n8\nz\nz\nfalse\n"
+)
+
+bytevite_build_run_test(br_ref_isref
+    "src/tests/build_run/ref_isref.byt" 0
+    "true\nfalse\n50\n51\n7\n99\ntrue\ntrue\nfalse\n5\n5\n40\n20\nfalse\ntrue\n1\n"
+)
+
+bytevite_build_run_test(br_ref_cpp
+    "src/tests/build_run/ref_cpp.byt" 0
+    "6\n16\n160\n16\n16\nhey!\nhey!\n[hey!]\n6\n3\n4\n12\n"
+)
+
+bytevite_build_run_test(br_function_params
+    "src/tests/build_run/function_params.byt" 0
+    "42\n15\n30\n12\n14\nhey!\n60\n16\n6\n0\n"
+)
+
 include(cmake/HybridTests.cmake OPTIONAL)
 
 # the stdlib .byt files come with the build, no separate step
@@ -1082,6 +1102,14 @@ bytevite_error_test(err_try_catch_parse
 bytevite_error_test(err_throw_errors
     "src/tests/errors/throw_errors.byt"
     "src/tests/errors/throw_errors.expected")
+
+bytevite_error_test(err_ref_errors
+    "src/tests/errors/ref_errors.byt"
+    "src/tests/errors/ref_errors.expected")
+
+bytevite_error_test(err_function_errors
+    "src/tests/errors/function_errors.byt"
+    "src/tests/errors/function_errors.expected")
 
 add_test(NAME error_runtime_cases
     COMMAND ${CMAKE_COMMAND}

@@ -1,0 +1,55 @@
+Struct Point
+{
+	var x: Int;
+	var y: Int;
+}
+
+Struct Frozen
+{
+	let x: Int;
+}
+
+native Enum Color
+{
+	Red;
+}
+
+fn bump(ref value: Int) -> Void
+{
+	value = value + 1;
+}
+
+fn twice(ref value: Float) -> Void
+{
+	value = value * 2;
+}
+
+import cpp "ref_errors.h";
+
+native fn nativeTake(ref value: Color) -> Void;
+
+fn main() -> Int
+{
+	let a = 1;
+	var b = 2;
+	var f = 1.5;
+	var point = Point(3, 4);
+	var frozen = Frozen { x: 5 };
+
+	bump(a);
+	bump(b + 1);
+	bump(3);
+	bump(f);
+	twice(b);
+	bump(point.x);
+	point.x = 9;
+	bump(frozen.x);
+
+	ref r1 = 7;
+	ref r2 = a;
+	ref r3: Int = b;
+	ref r4: Float = b;
+	ref r5 = 7;
+	ref r6 = point;
+	return 0;
+}

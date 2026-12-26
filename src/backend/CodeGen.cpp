@@ -112,6 +112,8 @@ llvm::Type* CodeGen::LowerType(const Type* type, int line, int column)
 		StructFor(type, line, column);
 		return mBuilder.getPtrTy();
 	}
+	if (type->kind == TypeKind::Function)
+		return mBuilder.getPtrTy();
 
 	Unsupported(line, column, "the type '" + type->name + "'");
 }
@@ -627,8 +629,14 @@ llvm::Function* CodeGen::FunctionFor(const FunctionSymbol& symbol, int line, int
 
         const bool isNative = symbol.native != nullptr;
 	std::vector<llvm::Type*> params;
-	for (const Type* param : symbol.params)
-                params.push_back(isNative ? BorderType(param, line, column) : LowerType(param, line, column));
+	for (std::size_t i = 0; i < symbol.params.size(); i++) {
+		if (i < symbol.paramRefs.size() && symbol.paramRefs[i]) {
+			params.push_back(mBuilder.getPtrTy());
+			continue;
+		}
+		const Type* param = symbol.params[i];
+		params.push_back(isNative ? BorderType(param, line, column) : LowerType(param, line, column));
+	}
         llvm::Type* result = isNative
                 ? BorderType(symbol.returnType, line, column)
                 : LowerType(symbol.returnType, line, column);
@@ -650,6 +658,14 @@ llvm::Function* CodeGen::FunctionFor(const FunctionSymbol& symbol, int line, int
 			function->addRetAttr(llvm::Attribute::ZExt);
 	}
 	return function;
+}
+
+llvm::FunctionType* CodeGen::FunctionTypeFor(const Type* type, int line, int column)
+{
+	std::vector<llvm::Type*> params;
+	for (const Type* param : type->params)
+		params.push_back(LowerType(param, line, column));
+	return llvm::FunctionType::get(LowerType(type->returnType, line, column), params, false);
 }
 
 llvm::FunctionCallee CodeGen::RuntimeFunction(
@@ -839,6 +855,11 @@ void CodeGen::EmitGlobals(std::vector<StatementPointer>& program)
 		if (!decl)
 			continue;
 
+		if (decl->isRef) {
+			mGlobals[decl->symbolId] = Place(*decl->init);
+			continue;
+		}
+
 		llvm::Type* valueType = LowerType(decl->resolvedType, decl->line, decl->column);
 		auto* global = new llvm::GlobalVariable(
 			*mModule,
@@ -898,6 +919,10 @@ void CodeGen::EmitFunction(FunctionStatement& function)
 		std::size_t paramIndex = isMethod ? argIndex - 1 : argIndex;
 		const Parameter& param = function.params[paramIndex];
 		argument.setName(param.name);
+		if (param.isRef) {
+			mLocals[param.symbolId] = &argument;
+			continue;
+		}
 		llvm::AllocaInst* slot = EntryAlloca(argument.getType(), param.name);
 		mBuilder.CreateStore(&argument, slot);
 		mLocals[param.symbolId] = slot;
@@ -1000,6 +1025,11 @@ void CodeGen::EmitBlock(const BlockStatement& block)
 
 void CodeGen::EmitVarDecl(const VarDeclStatement& decl)
 {
+	if (decl.isRef) {
+		mLocals[decl.symbolId] = Place(*decl.init);
+		return;
+	}
+
 	llvm::Type* type = LowerType(decl.resolvedType, decl.line, decl.column);
 	llvm::AllocaInst* slot = EntryAlloca(type, decl.name);
 
@@ -1497,6 +1527,8 @@ llvm::Value* CodeGen::Expr(const Expression& expr)
 	if (auto* ident = dynamic_cast<const IdentExpr*>(&expr)) {
 		if (ident->constant)
 			return EmitConstant(*ident->constant, ident->line, ident->column);
+		if (ident->function)
+			return FunctionFor(*ident->function, ident->line, ident->column);
 		llvm::Type* type = LowerType(ident->type, ident->line, ident->column);
 		return mBuilder.CreateLoad(type, Place(*ident));
 	}
@@ -1908,6 +1940,9 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
 		return ArrayMethod(call.arrayMethod, array, args, elementType, call.line, call.column);
 	}
 
+	if (call.indirect)
+		return EmitIndirectCall(call);
+
 	if (!call.target)
 		Unsupported(call.line, call.column, "this call");
 
@@ -1924,8 +1959,13 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
 		arguments.push_back(Expr(*member->object));
 	}
         for (std::size_t i = 0; i < call.args.size(); i++) {
+                const std::size_t at = call.target->isMethod ? i + 1 : i;
+                const Type* paramType = call.target->params[at];
+                if (at < call.target->paramRefs.size() && call.target->paramRefs[at]) {
+                        arguments.push_back(Place(*call.args[i]));
+                        continue;
+                }
                 llvm::Value* argument = Expr(*call.args[i]);
-                const Type* paramType = call.target->params[call.target->isMethod ? i + 1 : i];
                 if (paramType->kind == TypeKind::Struct && paramType->isNative) {
                         llvm::StructType* slotType = StructFor(paramType, call.line, call.column);
                         llvm::AllocaInst* slot = EntryAlloca(slotType, "native.arg");
@@ -1941,6 +1981,19 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
                 result = mBuilder.CreateLoad(slotType, result);
         }
         return result;
+}
+
+llvm::Value* CodeGen::EmitIndirectCall(const CallExpr& call)
+{
+	llvm::Value* callee = Expr(*call.callee);
+	llvm::FunctionType* type = FunctionTypeFor(call.indirect, call.line, call.column);
+	StoreLine(call.line);
+	SetLoc(call.line, call.column);
+
+	std::vector<llvm::Value*> arguments;
+	for (const auto& argument : call.args)
+		arguments.push_back(Expr(*argument));
+	return mBuilder.CreateCall(type, callee, arguments);
 }
 
 llvm::Value* CodeGen::EmitCast(const CastExpr& cast)

@@ -302,6 +302,16 @@ ExpressionPointer Parser::Primary() {
 	case TokenType::KwSelf:
 		Advance();
 		return std::make_unique<IdentExpr>("self", t.line, t.column);
+	case TokenType::KwFunction: {
+		Advance();
+		std::string typeName = ParseFunctionType();
+		while (Check(TokenType::LBracket) && CheckAhead(1, TokenType::RBracket)) {
+			Advance();
+			Advance();
+			typeName += "[]";
+		}
+		return std::make_unique<TypeExpr>(typeName, t.line, t.column);
+	}
 	case TokenType::Identifier: {
 		std::string name = std::string(Advance().lexeme);
 		if (Check(TokenType::LBrace)) {
@@ -351,6 +361,36 @@ ExpressionPointer Parser::Primary() {
 	}
 }
 
+StatementPointer Parser::RefDeclaration()
+{
+	const Token keyword = Advance();
+	const Token name = Expect(
+		TokenType::Identifier,
+		"expected a variable name"
+	);
+	std::string typeName;
+
+	if (MatchAny({ TokenType::Colon })) {
+		typeName = ParseType(false);
+	}
+	if (!MatchAny({ TokenType::Equal })) {
+		Fail(name, "a reference needs a variable to point at, like ref " + std::string(name.lexeme) + " = other;");
+	}
+	ExpressionPointer target = Expression();
+	ExpectSemicolon("expected ';' after reference declaration");
+
+	auto decl = std::make_unique<VarDeclStatement>(
+		true,
+		std::string(name.lexeme),
+		std::move(typeName),
+		std::move(target),
+		keyword.line,
+		keyword.column
+	);
+	decl->isRef = true;
+	return decl;
+}
+
 StatementPointer Parser::Declaration()
 {
 	const Token keyword = Advance();
@@ -393,6 +433,9 @@ StatementPointer Parser::Statement()
 	StatementPointer result;
 	if (Check(TokenType::KwLet) || Check(TokenType::KwVar))
 		result = Declaration();
+
+	else if (Check(TokenType::KwRef))
+		result = RefDeclaration();
 
 	else if (Check(TokenType::KwIf))
 		result = ParseIf();
@@ -558,7 +601,7 @@ StatementPointer Parser::ParseWhile()
 
 StatementPointer Parser::Body()
 {
-	if (Check(TokenType::KwLet) || Check(TokenType::KwVar))
+	if (Check(TokenType::KwLet) || Check(TokenType::KwVar) || Check(TokenType::KwRef))
 		Fail(Current(), "declaration is not allowed here, use braces");
 	return Statement();
 }
@@ -695,10 +738,11 @@ StatementPointer Parser::ParseFunction()
 	std::vector<Parameter> params;
 	if (!Check(TokenType::RParen)) {
 		do {
+			bool isRef = MatchAny({ TokenType::KwRef });
 			const Token pname = Expect(TokenType::Identifier, "expected a parameter name");
 			Expect(TokenType::Colon, "expected ':' after parameter name");
 			std::string ptype = ParseType(false);
-			params.push_back({ std::string(pname.lexeme), std::move(ptype) });
+			params.push_back({ std::string(pname.lexeme), std::move(ptype), -1, isRef });
 		} while (MatchAny({ TokenType::Comma }));
 	}
 
@@ -857,8 +901,35 @@ std::string Parser::ParseOperatorName()
 	Fail(Current(), "this operator cannot be overloaded");
 }
 
+std::string Parser::ParseFunctionType()
+{
+	if (Check(TokenType::KwFunction))
+		Advance();
+	Expect(TokenType::LParen, "expected '(' after 'Function'");
+	std::string text = "Function(";
+	if (!Check(TokenType::RParen)) {
+		do {
+			const Token pname = Expect(TokenType::Identifier, "expected a parameter name in the Function type");
+			Expect(TokenType::Colon, "expected ':' after the parameter name in the Function type");
+			std::string ptype = ParseType(false);
+			if (text != "Function(") text += ", ";
+			text += ptype;
+		} while (MatchAny({ TokenType::Comma }));
+	}
+	Expect(TokenType::RParen, "expected ')' after the Function parameters");
+
+	std::string returnType = "Void";
+	if (MatchAny({ TokenType::Arrow })) {
+		returnType = ParseType(true);
+	}
+	return text + ") -> " + returnType;
+}
+
 std::string Parser::ParseType(bool allowVoid)
 {
+	if (Check(TokenType::KwFunction))
+		return ParseFunctionType();
+
 	std::string base;
 	if (MatchAny({
 		TokenType::KwInt,
@@ -926,6 +997,8 @@ std::vector<StatementPointer> Parser::ParseProgram() {
 				program.push_back(ParseImport());
 			else if (Check(TokenType::KwLet) || Check(TokenType::KwVar))
 				program.push_back(Declaration());
+			else if (Check(TokenType::KwRef))
+				program.push_back(RefDeclaration());
 			else
 				Fail(Current(), "statements must be inside a function");
 		}

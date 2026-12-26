@@ -1,0 +1,55 @@
+fn double(value: Int) -> Int
+{
+	return value * 2;
+}
+
+fn twoArgs(first: Int, second: Int) -> Int
+{
+	return first + second;
+}
+
+fn run(callback: Function(value: Int) -> Int, value: Int) -> Int
+{
+	return callback(value);
+}
+
+fn badInner(callback: Function(value: Nope) -> Int, value: Int) -> Int
+{
+	return 0;
+}
+
+fn applyTwice(callback: Function(value: Int) -> Int, value: Int) -> Int
+{
+	return callback(callback(value));
+}
+
+fn refBump(ref value: Int) -> Int
+{
+	return value;
+}
+
+fn give() -> Function(value: Int) -> Int
+{
+	return refBump;
+}
+
+fn main() -> Int
+{
+	print(run(twoArgs, 1));
+	print(run(3, 1));
+	print(run(double, "x"));
+	var callback: Function(value: Int) -> Int = twoArgs;
+	callback = 5;
+	callback("hey");
+	callback();
+	print(applyTwice(double, 2));
+	print(applyTwice(twoArgs, 2));
+	var list: Function(value: Int) -> Int[] = [double, 3];
+	print(isRef());
+	print(isRef(1, 2));
+	print(isRef(3));
+	print(isRef(unknown));
+	print(run(refBump, 1));
+	print(give());
+	return 0;
+}

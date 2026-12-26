@@ -13,6 +13,7 @@ struct FunctionSymbol {
 	std::string name;
 	std::string library;
 	std::vector<const Type*> params;
+	std::vector<bool> paramRefs;
 	const Type* returnType = nullptr;
 
 	const NativeFunction* native = nullptr;

@@ -25,6 +25,20 @@ namespace {
 		return "";
 	}
 
+	std::string RefType(const Type* type, TypeTable& types)
+	{
+		if (type == types.String())
+			return "BlString**";
+		if (type->kind == TypeKind::Struct && type->isNative)
+			return "Bl" + type->name + "*";
+		return CType(type, types, true) + "*";
+	}
+
+	bool IsRefParam(const NativeFunction& native, std::size_t index)
+	{
+		return index < native.refs.size() && native.refs[index];
+	}
+
 	std::string CppName(const Type* type, TypeTable& types)
 	{
 		if (type == types.Int())
@@ -109,15 +123,45 @@ namespace {
 		return text.str();
 	}
 
-	std::string BuildArgument(const Type* param, const std::string& name, TypeTable& types)
+	std::string BuildArgument(const Type* param, const std::string& name, TypeTable& types, bool isRef)
 	{
 		if (param == types.String())
-			return "ToStd(" + name + ")";
+			return isRef ? name + "v" : "ToStd(" + name + ")";
 		if (IsNativeEnum(param))
 			return "static_cast<" + param->name + ">(" + name + ")";
 		if (IsNativeStruct(param))
 			return name + "v";
-		return name;
+		return isRef ? "*" + name : name;
+	}
+
+	std::string RefSetup(const Type* param, const std::string& name, TypeTable& types, bool isRef)
+	{
+		if (!isRef || IsNativeStruct(param))
+			return "";
+		if (param == types.String())
+			return "\t\tstd::string " + name + "v = ToStd(*" + name + ");\n";
+		return "";
+	}
+
+	std::string RefCopyBack(const Type* param, const std::string& name, TypeTable& types, bool isRef)
+	{
+		if (!isRef)
+			return "";
+		if (param == types.String())
+			return "\t\t*" + name + " = MakeString(" + name + "v);\n";
+		if (IsNativeStruct(param)) {
+			std::ostringstream body;
+			for (const FieldInfo& field : param->fields) {
+				if (field.type == types.String())
+					body << "\t\t" << name << "->" << field.name << " = MakeString(" << name << "v." << field.name << ");\n";
+				else if (IsNativeEnum(field.type))
+					body << "\t\t" << name << "->" << field.name << " = static_cast<long long>(" << name << "v." << field.name << ");\n";
+				else
+					body << "\t\t" << name << "->" << field.name << " = " << name << "v." << field.name << ";\n";
+			}
+			return body.str();
+		}
+		return "";
 	}
 
 	void EmitStructSetup(const Type* param, const std::string& name, std::ostringstream& body, TypeTable& types)
@@ -134,10 +178,11 @@ namespace {
 		}
 	}
 
-	std::string EmitStructReturn(const Type* result, const std::string& call, TypeTable& types)
+	std::string EmitStructReturn(const Type* result, const std::string& call, TypeTable& types, const std::string& copyBack)
 	{
 		std::ostringstream body;
 		body << "\t\t" << result->name << " r = " << call << ";\n";
+		body << copyBack;
 		body << "\t\tBl" << result->name << "* out = new Bl" << result->name << ";\n";
 		for (const FieldInfo& field : result->fields) {
 			if (field.type == types.String())
@@ -189,8 +234,12 @@ bool GenerateShim(
 		std::vector<std::pair<std::string, std::string>> params;
 		std::ostringstream arguments;
 		std::ostringstream setup;
+		std::ostringstream copyBack;
 		for (std::size_t i = 0; i < native.params.size(); i++) {
-			const std::string type = CType(native.params[i], types, true);
+			const bool isRef = IsRefParam(native, i);
+			const std::string type = isRef
+				? RefType(native.params[i], types)
+				: CType(native.params[i], types, true);
 			supported = supported && !type.empty();
 			const std::string name = "a" + std::to_string(i);
 			params.emplace_back(type, name);
@@ -198,7 +247,9 @@ bool GenerateShim(
 				CollectMirrors(native.params[i], mirrorOrder, mirrorSeen);
 				EmitStructSetup(native.params[i], name, setup, types);
 			}
-			arguments << (i ? ", " : "") << BuildArgument(native.params[i], name, types);
+			setup << RefSetup(native.params[i], name, types, isRef);
+			copyBack << RefCopyBack(native.params[i], name, types, isRef);
+			arguments << (i ? ", " : "") << BuildArgument(native.params[i], name, types, isRef);
 		}
 
 		std::string templateText;
@@ -229,16 +280,27 @@ bool GenerateShim(
 		EmitSignature(bodies, result, mangledName, params);
 		bodies << "\n{\n"
 			<< "\ttry {\n" << setup.str();
-		if (native.returnType == types.Void())
+		if (native.returnType == types.Void()) {
 			bodies << "\t\t" << call << ";\n";
-		else if (native.returnType == types.String())
-			bodies << "\t\treturn MakeString(" << call << ");\n";
-		else if (IsNativeEnum(native.returnType))
-			bodies << "\t\treturn static_cast<long long>(" << call << ");\n";
+			bodies << copyBack.str();
+		}
+		else if (native.returnType == types.String()) {
+			bodies << "\t\tBlString* result = MakeString(" << call << ");\n";
+			bodies << copyBack.str();
+			bodies << "\t\treturn result;\n";
+		}
+		else if (IsNativeEnum(native.returnType)) {
+			bodies << "\t\tlong long result = static_cast<long long>(" << call << ");\n";
+			bodies << copyBack.str();
+			bodies << "\t\treturn result;\n";
+		}
 		else if (IsNativeStruct(native.returnType))
-			bodies << EmitStructReturn(native.returnType, call, types);
-		else
-			bodies << "\t\treturn " << call << ";\n";
+			bodies << EmitStructReturn(native.returnType, call, types, copyBack.str());
+		else {
+			bodies << "\t\t" << result << " result = " << call << ";\n";
+			bodies << copyBack.str();
+			bodies << "\t\treturn result;\n";
+		}
 		bodies << "\t}\n\tcatch (const NativeError& error) {\n"
 			<< "\t\tbl_native_panic(error.message.c_str());\n\t}\n"
 			<< "\tcatch (const std::exception& error) {\n"

@@ -46,6 +46,7 @@ private:
 	ExpressionPointer Primary();
 
 	StatementPointer Declaration();
+	StatementPointer RefDeclaration();
 	StatementPointer Statement();
 	StatementPointer SimpleStatement(bool expectSemi = true);
 
@@ -68,6 +69,7 @@ private:
 	StatementPointer ParseImport();
 	std::string ParseOperatorName();
 	std::string ParseType(bool allowVoid);
+	std::string ParseFunctionType();
 	std::vector<std::string> ParseTypeParams();
 	Field ParseField(bool isPrivate);
 

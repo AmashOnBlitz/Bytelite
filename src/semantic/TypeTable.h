@@ -54,6 +54,7 @@ public:
 
 	const Type* DeclareNative(const std::string& name, bool isClass);
         const Type* DeclareNativeEnum(const std::string& name);
+	const Type* FunctionFromSpelling(const std::string& name);
 	void AddField(
 		const Type* owner,
 		const std::string& name,
@@ -65,6 +66,7 @@ public:
 
 private:
 	Type* Make(TypeKind kind, const std::string& name);
+	std::vector<std::string> SplitTypeList(const std::string& text) const;
 
 	std::vector<std::unique_ptr<Type>> mAll;
 	std::map<std::string, Type*> mByName;

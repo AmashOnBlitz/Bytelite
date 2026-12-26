@@ -51,6 +51,8 @@ static const std::unordered_map<std::string_view, TokenType> KEYWORDS = {
         { "catch",    TokenType::KwCatch },
         { "finally",  TokenType::KwFinally },
         { "throw",    TokenType::KwThrow },
+        { "ref",      TokenType::KwRef },
+        { "Function", TokenType::KwFunction },
 };
 
 Lexer::Lexer(std::string_view corpus) :

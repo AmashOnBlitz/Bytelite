@@ -37,14 +37,14 @@ const Type* TypeTable::FunctionOf(
 	const Type* returnType
 )
 {
-	std::string name = "(";
+	std::string name = "Function(";
 
 	for (size_t i = 0; i < params.size(); ++i) {
-		if (i > 0) name += ",";
+		if (i > 0) name += ", ";
 		name += params[i]->name;
 	}
 
-	name += ")->" + returnType->name;
+	name += ") -> " + returnType->name;
 	auto found = mByName.find(name);
 	if (found != mByName.end()) 
 		return found->second;
@@ -92,6 +92,55 @@ const Type* TypeTable::DeclareEnum(const std::string& name, bool isNative)
         return created;
 }
 
+std::vector<std::string> TypeTable::SplitTypeList(const std::string& text) const
+{
+	std::vector<std::string> items;
+	std::string current;
+	int depth = 0;
+
+	for (char ch : text) {
+		if (ch == '(' || ch == '[') depth++;
+		else if (ch == ')' || ch == ']') depth--;
+
+		if (ch == ',' && depth == 0) {
+			items.push_back(current);
+			current.clear();
+			continue;
+		}
+		current += ch;
+	}
+	if (!current.empty() || !items.empty())
+		items.push_back(current);
+	return items;
+}
+
+const Type* TypeTable::FunctionFromSpelling(const std::string& name)
+{
+	const std::string marker = "Function(";
+	if (name.compare(0, marker.size(), marker) != 0)
+		return nullptr;
+
+	const std::size_t close = name.find(") -> ", marker.size());
+	if (close == std::string::npos)
+		return nullptr;
+
+	std::vector<const Type*> params;
+	std::string inner = name.substr(marker.size(), close - marker.size());
+	for (std::string& item : SplitTypeList(inner)) {
+		const std::size_t first = item.find_first_not_of(' ');
+		if (first == std::string::npos) continue;
+		item = item.substr(first, item.find_last_not_of(' ') - first + 1);
+		const Type* type = Find(item);
+		if (!type) return nullptr;
+		params.push_back(type);
+	}
+
+	const std::string returnName = name.substr(close + 5);
+	const Type* returnType = Find(returnName);
+	if (!returnType) return nullptr;
+	return FunctionOf(params, returnType);
+}
+
 const Type* TypeTable::Find(const std::string& name)
 {
 	if (name.size() >= 2 &&
@@ -117,6 +166,10 @@ const Type* TypeTable::Find(const std::string& name)
 
 	if (found != mByName.end())
 		return found->second;
+
+	const Type* function = FunctionFromSpelling(name);
+	if (function)
+		return function;
 
 	return nullptr;
 }

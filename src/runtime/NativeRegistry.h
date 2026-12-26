@@ -20,6 +20,7 @@ struct NativeFunction {
     std::string library;
 
     std::vector<const Type*> params;
+    std::vector<bool> refs;
     const Type* returnType = nullptr;
 
     NativeImpl impl;

@@ -1,0 +1,80 @@
+fn double(value: Int) -> Int
+{
+	return value * 2;
+}
+
+fn triple(value: Int) -> Int
+{
+	return value * 3;
+}
+
+fn shout(text: String) -> String
+{
+	return text + "!";
+}
+
+fn combine(first: Int, second: Int) -> Int
+{
+	return first * 10 + second;
+}
+
+fn apply(callback: Function(value: Int) -> Int, value: Int) -> Int
+{
+	return callback(value);
+}
+
+fn runBoth(callback: Function(value: Int) -> Int, value: Int, times: Int) -> Int
+{
+	var result = 0;
+	for (var i in 0..times) {
+		result = result + callback(value);
+	}
+	return result;
+}
+
+fn pick(which: Int) -> Function(value: Int) -> Int
+{
+	if (which == 1) {
+		return double;
+	}
+	return triple;
+}
+
+Struct Handler
+{
+	var transform: Function(value: Int) -> Int;
+	var times: Int;
+}
+
+fn use(handler: Handler, value: Int) -> Int
+{
+	return handler.transform(value) * handler.times;
+}
+
+fn main() -> Int
+{
+	print(apply(double, 21));
+	print(apply(triple, 5));
+
+	print(runBoth(double, 3, 4));
+
+	var chosen = pick(2);
+	print(chosen(4));
+
+	var other = pick(1);
+	print(other(7));
+
+	var loud: Function(value: String) -> String = shout;
+	print(loud("hey"));
+
+	var handler = Handler { transform: double, times: 5 };
+	print(use(handler, 6));
+
+	var list: Function(value: Int) -> Int[] = [double, triple];
+	print(list[0](8));
+	print(list[1](2));
+
+	var zero = apply(double, 0);
+	print(zero);
+	return 0;
+}

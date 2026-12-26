@@ -145,6 +145,7 @@ std::string SignatureOf(const FunctionSymbol& function)
 	text += function.name + "(";
 	for (std::size_t i = 0; i < function.params.size(); i++) {
 		if (i > 0) text += ", ";
+		if (i < function.paramRefs.size() && function.paramRefs[i]) text += "ref ";
 		text += function.params[i]->name;
 	}
 	return text + ")";

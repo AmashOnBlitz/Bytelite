@@ -19,6 +19,7 @@ struct Symbol {
 	int line;
 	int column;
 	int id = 0;
+	bool isRef = false;
 };
 
 class Scope {

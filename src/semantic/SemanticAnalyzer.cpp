@@ -457,6 +457,7 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 	}
 
 	std::vector<const Type*> params;
+	std::vector<bool> paramRefs;
 	std::set<std::string> paramNames;
 	bool ok = true;
 
@@ -468,7 +469,14 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 				  "parameter '" + param.name + "' is declared twice in '" + function.name + "'");
 			ok = false;
 		}
+		if (param.isRef && !IsError(type) && !CanPassByRef(type)) {
+			Error(function.line, function.column,
+				  "parameter '" + param.name + "' of '" + function.name + "' cannot be passed by reference: "
+				  + type->name + " is a value that a reference cannot alias");
+			ok = false;
+		}
 		params.push_back(type);
+		paramRefs.push_back(param.isRef);
 	}
 	const Type* returnType = ResolveType(function.returnType, function.line, function.column, true);
 	if (IsError(returnType)) ok = false;
@@ -492,6 +500,12 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 				Error(function.line, function.column,
 					  "native fn '" + function.name + "': parameter '" + function.params[i].name + "' is "
                                           + params[i]->name + ", but only Int, Float, Bool, String, native Enum and native Struct can cross into C++");
+				return;
+			}
+			if (paramRefs[i] && IsNativeEnumType(params[i])) {
+				Error(function.line, function.column,
+					  "native fn '" + function.name + "': parameter '" + function.params[i].name
+					  + "' is a native Enum, which cannot be passed by reference; use a value parameter");
 				return;
 			}
 		}
@@ -528,6 +542,7 @@ void SemanticAnalyzer::DeclareFunction(FunctionStatement& function)
 	FunctionSymbol symbol;
 	symbol.name = function.name;
 	symbol.params = params;
+	symbol.paramRefs = paramRefs;
 	symbol.returnType = returnType;
 	symbol.decl = &function;
 	symbol.isPrivate = function.isPrivate;
@@ -549,6 +564,7 @@ WarnNarrowNative(function);
 		NativeFunction native;
 		native.name = function.name;
 		native.params = params;
+		native.refs = paramRefs;
 		native.returnType = returnType;
 		native.cppCall = function.name;
 		native.cppHeader = JoinCppHeaders();
@@ -614,6 +630,12 @@ void SemanticAnalyzer::DeclareGeneric(FunctionStatement& function)
 		if (probe.contains(param.name)) {
 			Error(function.line, function.column,
 				  "parameter '" + param.name + "' of '" + function.name + "' has the same name as a type parameter");
+			ok = false;
+		}
+		if (param.isRef && function.isNative && !IsNativeSpelling(param.typeName, function.typeParams)) {
+			Error(function.line, function.column,
+				  "native fn '" + function.name + "': parameter '" + param.name + "' is " + param.typeName
+				  + ", but a native template only takes its type parameters (like T), Int, Float, Bool and String");
 			ok = false;
 		}
 		if (function.isNative && !IsNativeSpelling(param.typeName, function.typeParams)) {
@@ -849,6 +871,8 @@ bool SemanticAnalyzer::Deduce(
 
 	out.symbol.name = instanceName;
 	out.symbol.params = params;
+	for (const Parameter& param : generic.params)
+		out.symbol.paramRefs.push_back(param.isRef);
 	out.symbol.returnType = returnType;
 	out.symbol.isPrivate = generic.isPrivate;
 	out.symbol.isGenericInstance = true;
@@ -907,6 +931,7 @@ const FunctionSymbol* SemanticAnalyzer::RealizeNative(GenericCandidate& candidat
 	for (const std::string& param : generic.typeParams)
 		native.name += "_" + candidate.bindings.at(param);
 	native.params = candidate.symbol.params;
+	native.refs = candidate.symbol.paramRefs;
 	native.returnType = candidate.symbol.returnType;
 	native.cppCall = generic.name;
 	native.cppHeader = JoinCppHeaders();
@@ -969,6 +994,15 @@ bool SemanticAnalyzer::IsNativeStructType(const Type* type) const
 bool SemanticAnalyzer::IsNativeEnumType(const Type* type) const
 {
         return type->kind == TypeKind::Enum && type->isNative;
+}
+
+bool SemanticAnalyzer::CanPassByRef(const Type* type) const
+{
+	return type->kind == TypeKind::Int || type->kind == TypeKind::Float
+		|| type->kind == TypeKind::Bool || type->kind == TypeKind::String
+		|| type->kind == TypeKind::Enum || type->IsUserType()
+		|| type->kind == TypeKind::Array || type->kind == TypeKind::Nullable
+		|| type->kind == TypeKind::Struct;
 }
 
 bool SemanticAnalyzer::IsBorderType(const Type* type) const
@@ -1080,7 +1114,9 @@ std::string SemanticAnalyzer::JoinCppHeaders() const
 void SemanticAnalyzer::DeclareMethod(FunctionStatement& function, const Type* type)
 {
 	std::vector<const Type*> params;
+	std::vector<bool> paramRefs;
 	params.push_back(type);
+	paramRefs.push_back(false);
 
 	std::set<std::string> paramNames;
 	bool ok = true;
@@ -1093,7 +1129,14 @@ void SemanticAnalyzer::DeclareMethod(FunctionStatement& function, const Type* ty
 				  "parameter '" + param.name + "' is declared twice in '" + function.name + "'");
 			ok = false;
 		}
+		if (param.isRef && !IsError(t) && !CanPassByRef(t)) {
+			Error(function.line, function.column,
+				  "parameter '" + param.name + "' of '" + function.name + "' cannot be passed by reference: "
+				  + t->name + " is a value that a reference cannot alias");
+			ok = false;
+		}
 		params.push_back(t);
+		paramRefs.push_back(param.isRef);
 	}
 	const Type* returnType = ResolveType(function.returnType, function.line, function.column, true);
 	if (IsError(returnType)) ok = false;
@@ -1108,6 +1151,7 @@ void SemanticAnalyzer::DeclareMethod(FunctionStatement& function, const Type* ty
 	FunctionSymbol symbol;
 	symbol.name = function.name;
 	symbol.params = params;
+	symbol.paramRefs = paramRefs;
 	symbol.returnType = returnType;
 	symbol.decl = &function;
 	symbol.isMethod = true;
@@ -1227,6 +1271,7 @@ void SemanticAnalyzer::CheckFunctionBody(FunctionStatement& function, const Type
 	for (Parameter& param : function.params) {
 		const Type* type = ResolveType(param.typeName, function.line, function.column, false);
 		Symbol symbol{ SymbolKind::Parameter, param.name, type, true, function.line, function.column, mNextSymbolId++ };
+		symbol.isRef = param.isRef;
 		Current().Declare(symbol);
 		param.symbolId = symbol.id;
 		mAssigned.insert(symbol.id);
@@ -2100,6 +2145,11 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 
 	const Type* type = declared;
 
+	if (decl.isRef) {
+		decl.resolvedType = CheckRefVariable(decl, declared);
+		return;
+	}
+
 	if (decl.init) {
 		const Type* initType = CheckExpr(decl.init, declared);
 
@@ -2170,13 +2220,21 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 	else if (dynamic_cast<NullExpr*>(&e))
 		result = mTypes.Null();
 	else if (auto* ident = dynamic_cast<IdentExpr*>(&e))
-		result = CheckIdent(*ident);
+		result = CheckIdent(*ident, expected);
 	else if (auto* unary = dynamic_cast<UnaryExpr*>(&e))
 		result = CheckUnary(*unary);
 	else if (auto* binary = dynamic_cast<BinaryExpr*>(&e))
 		result = CheckBinary(*binary);
-	else if (auto* call = dynamic_cast<CallExpr*>(&e))
+	else if (auto* call = dynamic_cast<CallExpr*>(&e)) {
+		bool answer = false;
+		if (CheckIsRef(*call, answer)) {
+			auto flag = std::make_unique<BoolExpr>(answer, e.line, e.column);
+			flag->type = mTypes.Bool();
+			slot = std::move(flag);
+			return mTypes.Bool();
+		}
 		result = CheckCall(*call);
+	}
 	else if (auto* index = dynamic_cast<IndexExpr*>(&e))
 		result = CheckIndex(*index);
 	else if (auto* array = dynamic_cast<ArrayExpr*>(&e))
@@ -2221,7 +2279,46 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 	return result;
 }
 
-const Type* SemanticAnalyzer::CheckIdent(IdentExpr& ident)
+const FunctionSymbol* SemanticAnalyzer::FunctionOfType(const std::string& name, const Type* wanted) const
+{
+	const FunctionSymbol* found = nullptr;
+	for (const FunctionSymbol* function : mFunctions.FindByName(name)) {
+		if (function->isMethod) continue;
+		if (function->params != wanted->params || function->returnType != wanted->returnType) continue;
+		bool takesRef = false;
+		for (bool ref : function->paramRefs)
+			takesRef = takesRef || ref;
+		if (takesRef) continue;
+		if (found && found->params != function->params)
+			return nullptr;
+		found = function;
+	}
+	return found;
+}
+
+const Type* SemanticAnalyzer::FunctionHint(const CallExpr& call, std::size_t index)
+{
+	auto* callee = dynamic_cast<IdentExpr*>(call.callee.get());
+	if (!callee || !call.typeArgs.empty()) return nullptr;
+	if (Current().Lookup(callee->name)) return nullptr;
+
+	if (index >= call.args.size()) return nullptr;
+	auto* argument = dynamic_cast<IdentExpr*>(call.args[index].get());
+	if (!argument || Current().Lookup(argument->name)) return nullptr;
+	if (mFunctions.FindByName(argument->name).empty()) return nullptr;
+
+	const Type* found = nullptr;
+	for (const FunctionSymbol* function : mFunctions.FindByName(callee->name)) {
+		if (function->isMethod || index >= function->params.size()) continue;
+		const Type* param = function->params[index];
+		if (param->kind != TypeKind::Function) continue;
+		if (found && found != param) return nullptr;
+		found = param;
+	}
+	return found;
+}
+
+const Type* SemanticAnalyzer::CheckIdent(IdentExpr& ident, const Type* expected)
 {
 	const Symbol* symbol = Current().Lookup(ident.name);
 	if (symbol) {
@@ -2256,6 +2353,17 @@ const Type* SemanticAnalyzer::CheckIdent(IdentExpr& ident)
 		return mTypes.Error();
 	}
 	if (!mFunctions.FindByName(ident.name).empty()) {
+		if (expected && expected->kind == TypeKind::Function) {
+			const FunctionSymbol* match = FunctionOfType(ident.name, expected);
+			if (match) {
+				ident.function = match;
+				return expected;
+			}
+			Error(ident.line, ident.column,
+				  "no overload of '" + ident.name + "' matches " + expected->name
+				  + "; a Function parameter takes a fn with the same parameters and return type");
+			return mTypes.Error();
+		}
 		Error(ident.line, ident.column,
 			  "'" + ident.name + "' is a function; call it like " + ident.name + "(...)");
 		return mTypes.Error();
@@ -2466,8 +2574,9 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 {
 	std::vector<const Type*> argTypes;
 	bool argsOk = true;
-	for (auto& arg : call.args) {
-		const Type* type = CheckExpr(arg);
+	for (std::size_t i = 0; i < call.args.size(); i++) {
+		auto& arg = call.args[i];
+		const Type* type = CheckExpr(arg, FunctionHint(call, i));
 		if (IsError(type)) {
 			argsOk = false;
 		}
@@ -2494,8 +2603,16 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 		}
 	}
 
-	if (auto* ident = dynamic_cast<IdentExpr*>(call.callee.get()))
+	if (auto* ident = dynamic_cast<IdentExpr*>(call.callee.get())) {
+		const Symbol* variable = Current().Lookup(ident->name);
+		if (variable && variable->type->kind == TypeKind::Function) {
+			ident->symbolId = variable->id;
+			ident->isGlobal = (variable->kind == SymbolKind::Global);
+			ident->type = variable->type;
+			return CheckIndirectCall(call, variable->type, argsOk);
+		}
 		return CallByName(call, ident->name, "", argTypes, argsOk);
+	}
 
 	if (auto* member = dynamic_cast<MemberExpr*>(call.callee.get())) {
 		auto* left = dynamic_cast<IdentExpr*>(member->object.get());
@@ -2528,6 +2645,16 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 		}
 		if (objType == mTypes.String())
 			return CheckStringMethod(call, argTypes, argsOk);
+
+		if (objType->IsUserType()) {
+			for (std::size_t i = 0; i < objType->fields.size(); i++) {
+				const FieldInfo& field = objType->fields[i];
+				if (field.name != member->name || field.type->kind != TypeKind::Function) continue;
+				member->fieldIndex = static_cast<int>(i);
+				member->type = field.type;
+				return CheckIndirectCall(call, field.type, argsOk);
+			}
+		}
 
 		if (!objType->IsUserType()) {
 			Error(call.line, call.column,
@@ -2576,11 +2703,19 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 		}
 
 		const FunctionSymbol* function = result.function;
-		for (std::size_t i = 0; i < call.args.size(); i++)
-			Coerce(call.args[i], function->params[i + 1]);
+		for (std::size_t i = 0; i < call.args.size(); i++) {
+			if (i + 1 < function->paramRefs.size() && function->paramRefs[i + 1])
+				CheckRefArgument(call, *function, i + 1);
+			else
+				Coerce(call.args[i], function->params[i + 1]);
+		}
 		call.target = function;
 		return function->returnType;
 	}
+
+	const Type* calleeType = CheckExpr(call.callee);
+	if (calleeType->kind == TypeKind::Function)
+		return CheckIndirectCall(call, calleeType, argsOk);
 
 	Error(call.line, call.column, "this expression cannot be called");
 	return mTypes.Error();
@@ -2764,11 +2899,117 @@ const Type* SemanticAnalyzer::CallByName(
 	}
 	if (!function) return mTypes.Error();
 
-	for (std::size_t i = 0; i < call.args.size(); i++)
-		Coerce(call.args[i], function->params[i]);
+	for (std::size_t i = 0; i < call.args.size(); i++) {
+		if (i < function->paramRefs.size() && function->paramRefs[i])
+			CheckRefArgument(call, *function, i);
+		else
+			Coerce(call.args[i], function->params[i]);
+	}
 
 	call.target = function;
 	return function->returnType;
+}
+
+bool SemanticAnalyzer::CheckRefArgument(CallExpr& call, const FunctionSymbol& function, std::size_t index)
+{
+	const std::size_t at = index - (function.isMethod ? 1 : 0);
+	const Type* wanted = function.params[index];
+	Expression& arg = *call.args[at];
+
+	std::string name = "parameter " + std::to_string(at + 1);
+	if (function.decl && at < function.decl->params.size())
+		name = "parameter '" + function.decl->params[at].name + "'";
+
+	if (!IsPlaceExpr(arg)) {
+		Error(arg.line, arg.column,
+			"reference " + name + " of '" + function.name
+			+ "' needs a variable, because the function changes it; this is a value");
+		return false;
+	}
+
+	bool mutablePlace = true;
+	if (auto* ident = dynamic_cast<IdentExpr*>(&arg)) {
+		const Symbol* symbol = Current().Lookup(ident->name);
+		if (symbol) mutablePlace = symbol->isMutable || symbol->isRef;
+	}
+	else if (auto* member = dynamic_cast<MemberExpr*>(&arg)) {
+		const Type* owner = member->object ? member->object->type : nullptr;
+		if (owner && owner->kind == TypeKind::Nullable) owner = owner->GetUnderlying();
+		if (owner && owner->IsUserType() && member->fieldIndex >= 0
+			&& member->fieldIndex < static_cast<int>(owner->fields.size()))
+			mutablePlace = owner->fields[member->fieldIndex].isMutable;
+	}
+
+	if (!mutablePlace) {
+		Error(arg.line, arg.column,
+			"cannot pass an immutable variable to reference " + name
+			+ " of '" + function.name + "'; it was declared with 'let'");
+		return false;
+	}
+
+	if (arg.type != wanted) {
+		Error(arg.line, arg.column,
+			"reference " + name + " of '" + function.name + "' is a reference to "
+			+ wanted->name + ", but this variable is " + arg.type->name);
+		return false;
+	}
+	return true;
+}
+
+const Type* SemanticAnalyzer::CheckIndirectCall(CallExpr& call, const Type* calleeType, bool argsOk)
+{
+	call.indirect = calleeType;
+
+	if (call.args.size() != calleeType->params.size()) {
+		Error(call.line, call.column,
+			"this Function takes " + std::to_string(calleeType->params.size())
+			+ " argument" + (calleeType->params.size() == 1 ? "" : "s")
+			+ ", but this call passes " + std::to_string(call.args.size()));
+		return mTypes.Error();
+	}
+	if (!argsOk) return mTypes.Error();
+
+	for (std::size_t i = 0; i < call.args.size(); i++) {
+		if (!Coerce(call.args[i], calleeType->params[i])) {
+			Error(call.args[i]->line, call.args[i]->column,
+				"argument " + std::to_string(i + 1) + " of this Function is " + calleeType->params[i]->name
+				+ ", but this is " + call.args[i]->type->name
+				+ ConversionHint(call.args[i]->type, calleeType->params[i]));
+		}
+	}
+	return calleeType->returnType;
+}
+
+bool SemanticAnalyzer::CheckIsRef(CallExpr& call, bool& answer)
+{
+	auto* ident = dynamic_cast<IdentExpr*>(call.callee.get());
+	if (!ident || ident->name != "isRef" || !call.typeArgs.empty()) return false;
+	if (!mFunctions.FindByName("isRef").empty()) return false;
+
+	answer = false;
+	if (call.args.size() != 1) {
+		Error(call.line, call.column,
+			"'isRef' takes one variable, but this call passes " + std::to_string(call.args.size()));
+		return true;
+	}
+
+	auto* variable = dynamic_cast<IdentExpr*>(call.args[0].get());
+	if (!variable) {
+		Error(call.line, call.column,
+			"'isRef' needs a variable name, like isRef(x); a value has no reference mode");
+		return true;
+	}
+
+	const Symbol* symbol = Current().Lookup(variable->name);
+	if (!symbol) {
+		CheckExpr(call.args[0]);
+		return true;
+	}
+
+	variable->symbolId = symbol->id;
+	variable->isGlobal = (symbol->kind == SymbolKind::Global);
+	answer = symbol->isRef;
+	return true;
 }
 
 const Type* SemanticAnalyzer::CheckConstructor(CallExpr& call, const Type* type, bool argsOk)
@@ -3845,4 +4086,68 @@ void SemanticAnalyzer::Widen(ExpressionPointer& slot)
 	cast->type = mTypes.Float();
 	cast->isImplicit = true;
 	slot = std::move(cast);
+}
+const Type* SemanticAnalyzer::CheckRefVariable(VarDeclStatement& decl, const Type* declared)
+{
+	Expression* target = decl.init.get();
+	bool place = dynamic_cast<IdentExpr*>(target) != nullptr
+		|| dynamic_cast<MemberExpr*>(target) != nullptr
+		|| dynamic_cast<IndexExpr*>(target) != nullptr;
+	if (!place) {
+		Error(decl.line, decl.column,
+			"reference '" + decl.name + "' needs a variable to point at, not a value; write ref "
+			+ decl.name + " = someVariable;");
+		if (decl.init) CheckExpr(decl.init);
+		decl.resolvedType = mTypes.Error();
+		Symbol broken{ SymbolKind::Variable, decl.name, mTypes.Error(), true, decl.line, decl.column, mNextSymbolId++ };
+		broken.isRef = true;
+		Current().Declare(broken);
+		decl.symbolId = broken.id;
+		return mTypes.Error();
+	}
+
+	const Type* type = CheckExpr(decl.init);
+	if (IsError(type)) {
+		decl.resolvedType = mTypes.Error();
+		Symbol broken{ SymbolKind::Variable, decl.name, mTypes.Error(), true, decl.line, decl.column, mNextSymbolId++ };
+		broken.isRef = true;
+		Current().Declare(broken);
+		decl.symbolId = broken.id;
+		return mTypes.Error();
+	}
+
+	bool mutableTarget = true;
+	if (auto* ident = dynamic_cast<IdentExpr*>(target)) {
+		const Symbol* symbol = Current().Lookup(ident->name);
+		if (symbol) mutableTarget = symbol->isMutable || symbol->isRef;
+	}
+	else if (auto* member = dynamic_cast<MemberExpr*>(target)) {
+		const Type* owner = member->object ? member->object->type : nullptr;
+		if (owner && owner->kind == TypeKind::Nullable) owner = owner->GetUnderlying();
+		if (owner && owner->IsUserType() && member->fieldIndex >= 0
+			&& member->fieldIndex < static_cast<int>(owner->fields.size()))
+			mutableTarget = owner->fields[member->fieldIndex].isMutable;
+	}
+
+	if (!mutableTarget) {
+		Error(decl.line, decl.column,
+			"cannot bind reference '" + decl.name + "' to an immutable variable; it was declared with 'let'");
+	}
+
+	if (declared && !IsError(declared) && declared != type) {
+		Error(decl.line, decl.column,
+			"reference '" + decl.name + "' is " + declared->name + ", but the variable it points at is " + type->name);
+	}
+
+	decl.resolvedType = type;
+	Symbol symbol{ SymbolKind::Variable, decl.name, type, true, decl.line, decl.column, mNextSymbolId++ };
+	symbol.isRef = true;
+	if (!Current().Declare(symbol)) {
+		const Symbol* first = Current().LookupLocal(decl.name);
+		Error(decl.line, decl.column,
+			"'" + decl.name + "' is already declared in this scope (line " + std::to_string(first->line) + ")");
+	}
+	decl.symbolId = symbol.id;
+	mAssigned.insert(symbol.id);
+	return type;
 }

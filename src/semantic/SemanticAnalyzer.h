@@ -52,6 +52,7 @@ private:
 	std::string FrozenArray(const Expression* value);
 	bool IsBorderType(const Type* type) const;
         bool IsNativeStructType(const Type* type) const;
+	bool CanPassByRef(const Type* type) const;
         bool IsNativeEnumType(const Type* type) const;
         bool IsNativeStructField(const Type* type) const;
 	std::string JoinCppHeaders() const;
@@ -145,12 +146,15 @@ private:
 		bool allowVoid
 	);
 	void CheckVarDecl(VarDeclStatement& decl, SymbolKind kind);
+	const Type* CheckRefVariable(VarDeclStatement& decl, const Type* declared);
 
 	const Type* CheckExpr(
 		ExpressionPointer& slot,
 		const Type* expected = nullptr
 	);
-	const Type* CheckIdent(IdentExpr& ident);
+	const Type* CheckIdent(IdentExpr& ident, const Type* expected);
+	const FunctionSymbol* FunctionOfType(const std::string& name, const Type* wanted) const;
+	const Type* FunctionHint(const CallExpr& call, std::size_t index);
 	const Type* CheckUnary(UnaryExpr& unary);
 	const Type* CheckBinary(BinaryExpr& binary);
 	const Type* CheckUserOperator(
@@ -159,6 +163,9 @@ private:
 		const Type* right
 	);
 	const Type* CheckCall(CallExpr& call);
+	bool CheckRefArgument(CallExpr& call, const FunctionSymbol& function, std::size_t index);
+	const Type* CheckIndirectCall(CallExpr& call, const Type* calleeType, bool argsOk);
+	bool CheckIsRef(CallExpr& call, bool& answer);
 	const Type* CallByName(
 		CallExpr& call,
 		const std::string& name,

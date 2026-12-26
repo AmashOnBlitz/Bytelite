@@ -251,6 +251,7 @@ public:
 	int symbolId = -1;
 	bool isGlobal = false;
 	const NativeConstant* constant = nullptr;
+	const FunctionSymbol* function = nullptr;
 	IdentExpr(std::string n, int l, int c) : Expression(l, c), name(std::move(n)) {
 
 	}
@@ -430,6 +431,7 @@ inline std::vector<StatementPointer> CloneStmts(
 class VarDeclStatement : public Statement {
 public:
 	bool isMutable;
+	bool isRef = false;
 	std::string name;
 	std::string typeName;
 	ExpressionPointer init;
@@ -444,13 +446,13 @@ public:
 	{
 	}
 	OVERRIDE__TO_STRING__FUNCTION{
-		std::string s = std::string("(") + (isMutable ? "var" : "let") + " " + name;
+		std::string s = std::string("(") + (isRef ? "ref " : "") + (isMutable ? "var" : "let") + " " + name;
 		if (!typeName.empty()) s += ":" + typeName;
 		if (init) s += " " + init->ToString();
 		return s + ")";
 	}
 		OVERRIDE__CLONE__STMT{
-			return std::make_unique<VarDeclStatement>(
+			auto copy = std::make_unique<VarDeclStatement>(
 				isMutable,
 				name,
 				SubstituteType(typeName, bindings),
@@ -458,6 +460,8 @@ public:
 				line,
 				column
 			);
+			copy->isRef = isRef;
+			return copy;
 	}
 };
 
@@ -669,6 +673,7 @@ struct Parameter {
 	std::string name;
 	std::string typeName;
 	int symbolId = -1;
+	bool isRef = false;
 };
 
 class FunctionStatement : public Statement {
@@ -707,7 +712,7 @@ public:
 		s += " (";
 		for (std::size_t i = 0; i < params.size(); i++) {
 			if (i > 0) s += " ";
-			s += params[i].name + ":" + params[i].typeName;
+			s += (params[i].isRef ? "ref " : "") + params[i].name + ":" + params[i].typeName;
 		}
 		s += ") -> " + returnType;
 		if (body) s += " " + body->ToString();
@@ -717,7 +722,7 @@ public:
 		OVERRIDE__CLONE__STMT{
 			std::vector<Parameter> copied;
 			for (const Parameter& p : params)
-				copied.push_back({ p.name, SubstituteType(p.typeName, bindings) });
+				copied.push_back({ p.name, SubstituteType(p.typeName, bindings), -1, p.isRef });
 
 			auto copy = std::make_unique<FunctionStatement>(
 				name,
@@ -890,6 +895,7 @@ public:
 	std::string stringMethod;
 	std::string builtin;
 	const FunctionSymbol* elementEquals = nullptr;
+	const Type* indirect = nullptr;
 	CallExpr(ExpressionPointer c, std::vector<ExpressionPointer> a,
 			 std::vector<std::string> ta, int l, int col)
 		: Expression(l, col), callee(std::move(c)), args(std::move(a)), typeArgs(std::move(ta)) {

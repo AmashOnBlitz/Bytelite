@@ -87,6 +87,7 @@ private:
 	llvm::Function* CopyFunction(const Type* type, int line, int column);
 
 	llvm::Function* FunctionFor(const FunctionSymbol& symbol, int line, int column);
+	llvm::FunctionType* FunctionTypeFor(const Type* type, int line, int column);
 	llvm::FunctionCallee RuntimeFunction(
 		const std::string& name,
 		llvm::Type* result,
@@ -126,6 +127,7 @@ private:
 	llvm::Value* EmitBinary(const BinaryExpr& binary);
 	llvm::Value* EmitLogic(const BinaryExpr& binary);
 	llvm::Value* EmitCall(const CallExpr& call);
+	llvm::Value* EmitIndirectCall(const CallExpr& call);
 	llvm::Value* EmitCast(const CastExpr& cast);
 	llvm::Value* EmitInterpolated(const InterpolatedExpr& interp);
 	llvm::Value* EmitTernary(const TernaryExpr& ternary);
@@ -194,7 +196,7 @@ private:
 	llvm::Function* mCurrent = nullptr;
 	llvm::Function* mGlobalInit = nullptr;
 	std::map<int, llvm::Value*> mLocals;
-	std::map<int, llvm::GlobalVariable*> mGlobals;
+	std::map<int, llvm::Value*> mGlobals;
 	std::map<std::string, llvm::Constant*> mStrings;
 	std::map<const Type*, llvm::StructType*> mStructs;
 	std::map<const Type*, std::vector<unsigned>> mStructFieldIndexMap;

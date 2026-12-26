@@ -1,0 +1,46 @@
+import cpp "ref_cpp.h";
+
+native Struct Box
+{
+	var width: Int;
+	var height: Int;
+}
+
+native fn bump(ref value: Int) -> Void;
+native fn addInto(ref total: Int, amount: Int) -> Void;
+native fn readRef(ref value: Int) -> Int;
+native fn bumpCopy(value: Int) -> Void;
+native fn label(ref text: String) -> String;
+native fn tag(text: String) -> String;
+native fn grow(ref box: Box, amount: Int) -> Void;
+native fn areaOf(box: Box) -> Int;
+
+fn main() -> Int
+{
+	var value = 5;
+	bump(value);
+	print(value);
+
+	addInto(value, 10);
+	print(value);
+
+	print(readRef(value));
+	print(value);
+
+	bumpCopy(value);
+	print(value);
+
+	var text = "hey";
+	print(label(text));
+	print(text);
+
+	print(tag(text));
+
+	var box = Box(2, 3);
+	print(areaOf(box));
+	grow(box, 1);
+	print(box.width);
+	print(box.height);
+	print(areaOf(box));
+	return 0;
+}

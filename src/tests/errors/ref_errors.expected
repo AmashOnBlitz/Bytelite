@@ -1,0 +1,11 @@
+29:8 native fn 'nativeTake': parameter 'value' is a native Enum, which cannot be passed by reference; use a value parameter
+39:7 cannot pass an immutable variable to reference parameter 'value' of 'bump'; it was declared with 'let'
+40:9 reference parameter 'value' of 'bump' needs a variable, because the function changes it; this is a value
+41:7 reference parameter 'value' of 'bump' needs a variable, because the function changes it; this is a value
+42:2 no overload of 'bump' matches (Float); candidates: bump(ref Int)
+43:8 reference parameter 'value' of 'twice' is a reference to Float, but this variable is Int
+46:7 cannot pass an immutable variable to reference parameter 'value' of 'bump'; it was declared with 'let'
+48:2 reference 'r1' needs a variable to point at, not a value; write ref r1 = someVariable;
+49:2 cannot bind reference 'r2' to an immutable variable; it was declared with 'let'
+51:2 reference 'r4' is Float, but the variable it points at is Int
+52:2 reference 'r5' needs a variable to point at, not a value; write ref r5 = someVariable;

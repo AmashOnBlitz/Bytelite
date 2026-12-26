@@ -34,9 +34,15 @@ static void TestTypeTable()
 	Check(types.Find("Int[][]")->element == types.Find("Int[]"),
 		  "nested array element");
 	Check(types.FunctionOf({ types.Int(), types.Int() },
-						   types.Int())->name == "(Int,Int)->Int", "function name");
-	Check(types.FunctionOf({}, types.Void())->name == "()->Void",
+						   types.Int())->name == "Function(Int, Int) -> Int", "function name");
+	Check(types.FunctionOf({}, types.Void())->name == "Function() -> Void",
 		  "empty function name");
+	Check(types.Find("Function(Int) -> Void") != nullptr, "a Function type spelling resolves");
+	Check(types.Find("Function(Int) -> Void") == types.FunctionOf({ types.Int() }, types.Void()),
+		  "the same Function type is interned once");
+	Check(types.Find("Function() -> Int") == types.FunctionOf({}, types.Int()),
+		  "a Function type without parameters resolves");
+	Check(types.Find("Function(Int) -> Nope") == nullptr, "a Function type with an unknown type is rejected");
 	Check(types.DeclareUser("Player", true) != nullptr,
 		  "declare Player");
 	Check(types.DeclareUser("Player", true) == nullptr,
@@ -150,6 +156,67 @@ static std::string AnalyzeErrors(
 static bool AnalyzeSource(const std::string& source, NativeRegistry& registry, TypeTable& types, FunctionTable& functions)
 {
 		return AnalyzeErrors(source, registry, types, functions).empty();
+}
+
+static void TestReferences()
+{
+	{
+		TypeTable types;
+		Scope scope;
+		Symbol value{ SymbolKind::Variable, "x", types.Int(), true, 1, 1 };
+		Symbol reference{ SymbolKind::Parameter, "p", types.Int(), true, 2, 1 };
+		reference.isRef = true;
+		Check(scope.Declare(value), "a value variable declares");
+		Check(scope.Declare(reference), "a reference parameter declares");
+		Check(!scope.Lookup("x")->isRef, "a value variable is not a reference");
+		Check(scope.Lookup("p")->isRef, "a reference parameter keeps its mode");
+	}
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(AnalyzeSource(
+			"fn bump(ref x: Int) -> Void { x = x + 1; }\n"
+			"fn main() -> Int { var a = 1; bump(a); return a; }\n",
+			registry, types, functions), "a ref parameter analyzes");
+	}
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(!AnalyzeSource(
+			"fn bump(ref x: Int) -> Void { x = x + 1; }\n"
+			"fn main() -> Int { let a = 1; bump(a); return 0; }\n",
+			registry, types, functions), "a ref parameter rejects an immutable variable");
+	}
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(!AnalyzeSource(
+			"fn bump(ref x: Int) -> Void { x = x + 1; }\n"
+			"fn main() -> Int { bump(1 + 1); return 0; }\n",
+			registry, types, functions), "a ref parameter rejects a value");
+	}
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(AnalyzeSource(
+			"fn run(cb: Function(value: Int) -> Int, value: Int) -> Int { return cb(value); }\n"
+			"fn twice(x: Int) -> Int { return x * 2; }\n"
+			"fn main() -> Int { return run(twice, 21); }\n",
+			registry, types, functions), "a Function parameter analyzes");
+	}
+	{
+		NativeRegistry registry;
+		TypeTable types;
+		FunctionTable functions;
+		Check(!AnalyzeSource(
+			"fn run(cb: Function(value: Int) -> Int) -> Int { return cb(1); }\n"
+			"fn main() -> Int { return run(3); }\n",
+			registry, types, functions), "a Function parameter rejects a value");
+	}
 }
 
 static void TestUserNative()
@@ -440,6 +507,7 @@ int RunSelfTest()
 {
 	TestTypeTable();
 	TestScope();
+	TestReferences();
 	TestStdLib();
 	TestStdLibGen();
 	TestUserNative();

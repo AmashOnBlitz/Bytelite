@@ -1,0 +1,111 @@
+Struct Point
+{
+	var x: Int;
+	var y: Int;
+}
+
+Class Counter
+{
+	var count: Int;
+
+	fn init(start: Int)
+	{
+		self.count = start;
+	}
+
+	fn add(ref amount: Int) -> Void
+	{
+		amount = amount + self.count;
+	}
+}
+
+fn bump(ref value: Int) -> Void
+{
+	value = value + 1;
+}
+
+fn swap(ref left: Int, ref right: Int) -> Void
+{
+	var old = left;
+	left = right;
+	right = old;
+}
+
+fn copyOf(value: Int) -> Int
+{
+	value = value + 100;
+	return value;
+}
+
+fn move(ref point: Point) -> Void
+{
+	point.x = 90;
+	point.y = 80;
+}
+
+fn put(ref items: Int[], at: Int, value: Int) -> Void
+{
+	items[at] = value;
+}
+
+fn setBoth<T>(ref first: T, ref second: T, value: T) -> Void
+{
+	first = value;
+	second = value;
+}
+
+fn main() -> Int
+{
+	var a = 5;
+	bump(a);
+	print(a);
+
+	var left = 1;
+	var right = 2;
+	swap(left, right);
+	print(left);
+	print(right);
+
+	var copied = 5;
+	print(copyOf(copied));
+	print(copied);
+
+	var point = Point(1, 2);
+	move(point);
+	print(point.x);
+	print(point.y);
+
+	var items = [1, 2, 3];
+	put(items, 1, 9);
+	print(items[1]);
+
+	var counter = Counter(7);
+	var amount = 2;
+	counter.add(amount);
+	print(amount);
+
+	ref alias = a;
+	alias = 42;
+	print(a);
+	print(isRef(alias));
+	print(isRef(a));
+
+	ref pointAlias = point;
+	pointAlias.x = 7;
+	print(point.x);
+
+	var first = 0;
+	var second = 0;
+	setBoth(first, second, 8);
+	print(first);
+	print(second);
+
+	var text = "a";
+	var other = "b";
+	setBoth(text, other, "z");
+	print(text);
+	print(other);
+
+	print(isRef(left));
+	return 0;
+}
