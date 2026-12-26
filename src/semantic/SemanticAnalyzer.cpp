@@ -1253,6 +1253,12 @@ void SemanticAnalyzer::CheckFunctionBody(FunctionStatement& function, const Type
 	const Type* savedType = mCurrentType;
 	auto savedAssigned = mAssigned;
 	bool savedReachable = mReachable;
+	const bool savedInvariant = mInInvariant;
+	const bool savedEnsure = mHasEnsure;
+	const Statement* savedFinal = mFinalReturn;
+
+	mInInvariant = owner && function.name == "invariant";
+	PlaceContracts(function);
 
 	mCurrentReturnType = function.symbol ? function.symbol->returnType : nullptr;
 	mInFunction = true;
@@ -1287,6 +1293,54 @@ void SemanticAnalyzer::CheckFunctionBody(FunctionStatement& function, const Type
 	mCurrentType = savedType;
 	mAssigned = savedAssigned;
 	mReachable = savedReachable;
+	mInInvariant = savedInvariant;
+	mHasEnsure = savedEnsure;
+	mFinalReturn = savedFinal;
+}
+
+void SemanticAnalyzer::PlaceContracts(FunctionStatement& function)
+{
+	mHasEnsure = false;
+	mFinalReturn = nullptr;
+
+	auto* body = dynamic_cast<BlockStatement*>(function.body.get());
+	if (!body) return;
+
+	auto& list = body->statements;
+	std::size_t first = 0;
+	std::size_t last = list.size();
+
+	while (first < last) {
+		auto* check = dynamic_cast<IfStatement*>(list[first].get());
+		if (!check || check->contract != "requires") break;
+		check->placed = true;
+		first++;
+	}
+
+	if (last > first && dynamic_cast<ReturnStatement*>(list[last - 1].get())) {
+		mFinalReturn = list[last - 1].get();
+		last--;
+	}
+
+	while (last > first) {
+		auto* check = dynamic_cast<IfStatement*>(list[last - 1].get());
+		if (!check || check->contract != "ensure") break;
+		check->placed = true;
+		mHasEnsure = true;
+		last--;
+	}
+}
+
+void SemanticAnalyzer::CheckContract(IfStatement& stmt)
+{
+	if (!stmt.placed) {
+		Error(stmt.line, stmt.column, stmt.contract == "requires"
+			  ? "'requires' can only be at the start of a function body"
+			  : "'ensure' can only be at the end of a function body, before the final return");
+	}
+	mContractDepth++;
+	CheckIf(stmt);
+	mContractDepth--;
 }
 
 void SemanticAnalyzer::CheckTypeBodies(TypeDeclStatement& decl, const Type* type)
@@ -1324,7 +1378,10 @@ void SemanticAnalyzer::CheckStatement(Statement& stmt)
 		return;
 	}
 	if (auto* ifStmt = dynamic_cast<IfStatement*>(&stmt)) {
-		CheckIf(*ifStmt);
+		if (ifStmt->contract.empty())
+			CheckIf(*ifStmt);
+		else
+			CheckContract(*ifStmt);
 		return;
 	}
 	if (auto* whileStmt = dynamic_cast<WhileStatement*>(&stmt)) {
@@ -1633,7 +1690,8 @@ void SemanticAnalyzer::CheckIf(IfStatement& stmt)
 	const Type* condType = CheckExpr(stmt.condition);
 	if (!IsError(condType) && condType != mTypes.Bool())
 		Error(stmt.condition->line, stmt.condition->column,
-			  "an 'if' condition must be Bool, but this is " + condType->name);
+			  (stmt.contract.empty() ? std::string("an 'if'") : "the '" + stmt.contract + "'")
+			  + " condition must be Bool, but this is " + condType->name);
 
 	std::vector<int> whenTrue, whenFalse;
 	CollectNullChecks(*stmt.condition, whenTrue, whenFalse);
@@ -1814,6 +1872,11 @@ void SemanticAnalyzer::CheckReturn(ReturnStatement& stmt)
 		Error(stmt.line, stmt.column, "'return' is only allowed inside a function");
 		if (stmt.value) CheckExpr(stmt.value);
 		return;
+	}
+
+	if (mHasEnsure && mContractDepth == 0 && &stmt != mFinalReturn) {
+		Error(stmt.line, stmt.column,
+			  "a function with 'ensure' can only return at its end or inside a fallback, so the check is never skipped");
 	}
 
 	if (mCurrentReturnType == mTypes.Void() || mCurrentReturnType == nullptr) {
@@ -2206,6 +2269,19 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 
 const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* expected)
 {
+	if (mInInvariant) {
+		if (auto* named = dynamic_cast<IdentExpr*>(slot.get())) {
+			for (const FieldInfo& field : mCurrentType->fields) {
+				if (field.name != named->name) continue;
+				const int line = named->line;
+				const int column = named->column;
+				slot = std::make_unique<MemberExpr>(
+					std::make_unique<IdentExpr>("self", line, column), field.name, line, column);
+				break;
+			}
+		}
+	}
+
 	Expression& e = *slot;
 	const Type* result = mTypes.Error();
 
@@ -2234,6 +2310,8 @@ const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* exp
 			return mTypes.Bool();
 		}
 		result = CheckCall(*call);
+		if (mInInvariant && call->target && call->target->isMethod)
+			Error(call->line, call->column, "an invariant cannot call methods");
 	}
 	else if (auto* index = dynamic_cast<IndexExpr*>(&e))
 		result = CheckIndex(*index);

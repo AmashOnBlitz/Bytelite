@@ -828,6 +828,8 @@ void CodeGen::DeclareProgram(std::vector<StatementPointer>& program)
 				auto* fn = dynamic_cast<FunctionStatement*>(method.get());
 				if (fn && !fn->isNative && fn->body)
 					FunctionFor(*fn->symbol, fn->line, fn->column);
+				if (fn && fn->name == "invariant")
+					mInvariants[mTypes.Find(decl->name)] = fn->symbol;
 			}
 			continue;
 		}
@@ -906,6 +908,9 @@ void CodeGen::EmitFunction(FunctionStatement& function)
 	SetLoc(function.line, function.column);
 
 	const bool isMethod = function.symbol && function.symbol->isMethod;
+	const bool checksExit = isMethod && function.name != "invariant"
+		&& (!function.isPrivate || function.name == "init");
+	mChecked = checksExit ? &function : nullptr;
 	std::size_t argIndex = 0;
 	for (auto it = fn->arg_begin(); it != fn->arg_end(); ++it, ++argIndex) {
 		llvm::Argument& argument = *it;
@@ -935,6 +940,7 @@ void CodeGen::EmitFunction(FunctionStatement& function)
 
 	llvm::Type* retType = fn->getReturnType();
 	if (retType->isVoidTy()) {
+		EmitExitCheck();
 		mBuilder.CreateRetVoid();
 	}
 	else {
@@ -942,6 +948,7 @@ void CodeGen::EmitFunction(FunctionStatement& function)
 			mDiags.AddWarning(Stage::Codegen, mFile, function.line, function.column,
 							  "function '" + function.name + "' can reach its end without returning; "
 							  "it returns the default " + function.symbol->returnType->name + " value there");
+		EmitExitCheck();
 		mBuilder.CreateRet(ZeroValue(function.symbol->returnType, function.line, function.column));
 	}
 }
@@ -988,7 +995,7 @@ void CodeGen::EmitStatement(const Statement& stmt)
 	else if (auto* decl = dynamic_cast<const VarDeclStatement*>(&stmt))
 		EmitVarDecl(*decl);
 	else if (auto* assign = dynamic_cast<const AssignStatement*>(&stmt))
-		EmitAssign(*assign);
+		EmitCheckedAssign(*assign);
 	else if (auto* expression = dynamic_cast<const ExprStatement*>(&stmt))
 		Expr(*expression->expr);
 	else if (auto* ifStatement = dynamic_cast<const IfStatement*>(&stmt))
@@ -1065,6 +1072,50 @@ void CodeGen::EmitAssign(const AssignStatement& assign)
 	llvm::Value* current = mBuilder.CreateLoad(llvmType, place);
 	llvm::Value* res = Arith(assign.op.substr(0, 1), type, current, right, assign.line);
 	mBuilder.CreateStore(res, place);
+}
+
+void CodeGen::EmitCheckedAssign(const AssignStatement& assign)
+{
+	const Expression* walk = assign.target.get();
+	while (walk) {
+		if (auto* member = dynamic_cast<const MemberExpr*>(walk)) {
+			auto* ident = dynamic_cast<const IdentExpr*>(member->object.get());
+			if (!ident || ident->name != "self")
+				mWatched.insert(member);
+			walk = member->object.get();
+		}
+		else if (auto* index = dynamic_cast<const IndexExpr*>(walk))
+			walk = index->object.get();
+		else break;
+	}
+
+	EmitAssign(assign);
+
+	for (const auto& [type, place] : mTouched) {
+		llvm::Value* value = type->kind == TypeKind::Class
+			? place
+			: mBuilder.CreateLoad(StructFor(type, assign.line, assign.column), place);
+		EmitInvariant(type, value);
+	}
+	mTouched.clear();
+	mWatched.clear();
+}
+
+void CodeGen::EmitInvariant(const Type* type, llvm::Value* value)
+{
+	auto found = mInvariants.find(type);
+	if (found == mInvariants.end())
+		return;
+	const FunctionSymbol& symbol = *found->second;
+	mBuilder.CreateCall(FunctionFor(symbol, symbol.line, symbol.column), { value });
+}
+
+void CodeGen::EmitExitCheck()
+{
+	if (!mChecked)
+		return;
+	llvm::Value* self = mBuilder.CreateLoad(mBuilder.getPtrTy(), mLocals[mChecked->selfId]);
+	EmitInvariant(mChecked->symbol->owner, self);
 }
 
 void CodeGen::EmitIf(const IfStatement& stmt)
@@ -1243,10 +1294,12 @@ void CodeGen::EmitReturn(const ReturnStatement& stmt)
         if (stmt.value) {
                 llvm::Value* result = Expr(*stmt.value);
                 EmitExitUnwind(tryBase);
+                EmitExitCheck();
                 mBuilder.CreateRet(result);
         }
         else {
                 EmitExitUnwind(tryBase);
+		EmitExitCheck();
 		mBuilder.CreateRetVoid();
 }
 }
@@ -1642,6 +1695,7 @@ llvm::Value* CodeGen::EmitConstruct(const CallExpr& call)
 			}
 			result = mBuilder.CreateInsertValue(result, Expr(*call.args[i]), llvmFieldIndex);
 		}
+		EmitInvariant(call.constructs, result);
 		return result;
 	}
 
@@ -1709,6 +1763,8 @@ llvm::Value* CodeGen::EmitStructLiteral(const StructLiteralExpr& sl)
 		}
 	}
 
+	if (structType->kind == TypeKind::Struct)
+		EmitInvariant(structType, result);
 	return result;
 }
 
@@ -1768,12 +1824,18 @@ llvm::Value* CodeGen::FieldPlace(const MemberExpr& member)
 		llvmFieldIndex = mapIt->second[member.fieldIndex];
 	}
 
+	const bool watched = mWatched.count(&member) && mInvariants.count(objType);
+
 	if (objType->kind == TypeKind::Class) {
 		llvm::Value* classPtr = Expr(*member.object);
+		if (watched)
+			mTouched.push_back({ objType, classPtr });
 		return mBuilder.CreateStructGEP(type, classPtr, llvmFieldIndex);
 	}
 
 	llvm::Value* base = ObjectPlace(*member.object);
+	if (watched)
+		mTouched.push_back({ objType, base });
 	return mBuilder.CreateStructGEP(type, base, llvmFieldIndex);
 }
 

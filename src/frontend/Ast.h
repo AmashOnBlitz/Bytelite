@@ -529,6 +529,8 @@ public:
 	StatementPointer thenBranch;
 	StatementPointer elseBranch;
 	int staticResult = -1;
+	std::string contract;
+	bool placed = false;
 	IfStatement(
 		ExpressionPointer cond,
 		StatementPointer then,
@@ -543,20 +545,23 @@ public:
 	}
 
 	OVERRIDE__TO_STRING__FUNCTION{
-	std::string s = "(if " + condition->ToString()
+	std::string s = "(" + (contract.empty() ? std::string("if") : contract) + " " + condition->ToString()
 		+ " " + thenBranch->ToString();
 	if (elseBranch) s += " " + elseBranch->ToString();
 	return s + ")";
 	}
 
 		OVERRIDE__CLONE__STMT{
-			return std::make_unique<IfStatement>(
+			auto copy = std::make_unique<IfStatement>(
 				CloneExpr(condition, bindings),
 				CloneStmt(thenBranch, bindings),
 				CloneStmt(elseBranch, bindings),
 				line,
 				column
 			);
+			copy->contract = contract;
+			copy->placed = placed;
+			return copy;
 	}
 };
 

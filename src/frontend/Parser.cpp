@@ -440,6 +440,12 @@ StatementPointer Parser::Statement()
 	else if (Check(TokenType::KwIf))
 		result = ParseIf();
 
+	else if (Check(TokenType::KwRequires) || Check(TokenType::KwEnsure))
+		result = ParseContract();
+
+	else if (Check(TokenType::KwInvariant))
+		Fail(Current(), "'invariant' can only be declared inside a Struct or a Class");
+
 	else if (Check(TokenType::KwWhile))
 		result = ParseWhile();
 
@@ -580,6 +586,79 @@ StatementPointer Parser::ParseIf()
 		std::move(elseBranch),
 		currentChar.line,
 		currentChar.column
+	);
+}
+
+StatementPointer Parser::ParseContract()
+{
+	const Token kw = Advance();
+	ExpressionPointer cond = Expression();
+	if (!Check(TokenType::Identifier) || Current().lexeme != "fallback")
+		Fail(Current(), "expected 'fallback' after the '" + std::string(kw.lexeme) + "' condition");
+	Advance();
+
+	StatementPointer fallback = Body();
+	auto check = std::make_unique<IfStatement>(
+		std::move(cond),
+		std::make_unique<BlockStatement>(std::vector<StatementPointer>{}, kw.line, kw.column),
+		std::move(fallback),
+		kw.line,
+		kw.column
+	);
+	check->contract = std::string(kw.lexeme);
+	return check;
+}
+
+StatementPointer Parser::ParseInvariant(const std::string& typeName)
+{
+	const Token kw = Advance();
+	Expect(TokenType::LBrace, "expected '{' after 'invariant'");
+	mBlockDepth++;
+
+	std::vector<StatementPointer> rules;
+	while (!Check(TokenType::RBrace) && !AtEnd()) {
+		const std::size_t startPos = mPos;
+		const int startDepth = mDepth;
+		const int startBlock = mBlockDepth;
+		try {
+			const Token first = Current();
+			ExpressionPointer rule = Expression();
+			const Token last = Previous();
+			ExpectSemicolon("expected ';' after invariant rule");
+
+			const std::string text(first.lexeme.data(), last.lexeme.data() + last.lexeme.size());
+			auto failure = std::make_unique<ThrowStatement>(
+				std::make_unique<StringExpr>(
+					"invariant of '" + typeName + "' broken: " + text, first.line, first.column),
+				first.line,
+				first.column
+			);
+			auto check = std::make_unique<IfStatement>(
+				std::move(rule),
+				std::make_unique<BlockStatement>(std::vector<StatementPointer>{}, first.line, first.column),
+				std::move(failure),
+				first.line,
+				first.column
+			);
+			check->contract = std::string(kw.lexeme);
+			check->placed = true;
+			rules.push_back(std::move(check));
+		}
+		catch (const ParseFailure&) {
+			Recover(startPos, startDepth, startBlock);
+		}
+	}
+	Expect(TokenType::RBrace, "expected '}' to close invariant");
+	mBlockDepth--;
+
+	return std::make_unique<FunctionStatement>(
+		std::string(kw.lexeme),
+		std::vector<Parameter>{},
+		"Void",
+		std::make_unique<BlockStatement>(std::move(rules), kw.line, kw.column),
+		false,
+		kw.line,
+		kw.column
 	);
 }
 
@@ -1041,6 +1120,9 @@ void Parser::Synchronize()
                          Check(TokenType::KwEnum) ||
 			 Check(TokenType::KwImport) ||
 			 Check(TokenType::KwPrivate) ||
+			 Check(TokenType::KwRequires) ||
+			 Check(TokenType::KwEnsure) ||
+			 Check(TokenType::KwInvariant) ||
                          Check(TokenType::KwTry) ||
                          Check(TokenType::KwCatch) ||
                          Check(TokenType::KwFinally) ||
@@ -1165,6 +1247,7 @@ StatementPointer Parser::ParseTypeDecl()
 
 	std::vector<Field> fields;
 	std::vector<StatementPointer> methods;
+	bool hasInvariant = false;
 
 	while (!Check(TokenType::RBrace) && !AtEnd()) {
 		const std::size_t startPos = mPos;
@@ -1183,6 +1266,12 @@ StatementPointer Parser::ParseTypeDecl()
 			}
 			else if (Check(TokenType::KwLet) || Check(TokenType::KwVar)) {
 				fields.push_back(ParseField(isPrivate));
+			}
+			else if (Check(TokenType::KwInvariant)) {
+				if (isPrivate) Fail(Current(), "an invariant cannot be private");
+				if (hasInvariant) Fail(Current(), "'" + std::string(name.lexeme) + "' already has an invariant; put every rule in one");
+				hasInvariant = true;
+				methods.push_back(ParseInvariant(std::string(name.lexeme)));
 			}
 			else {
 				Fail(Current(), "expected a field or a method");

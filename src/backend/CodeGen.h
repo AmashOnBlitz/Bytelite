@@ -2,7 +2,9 @@
 #define CODEGEN_H
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Intrinsics.h>
@@ -113,6 +115,9 @@ private:
 	void EmitBlock(const BlockStatement& block);
 	void EmitVarDecl(const VarDeclStatement& decl);
 	void EmitAssign(const AssignStatement& assign);
+	void EmitCheckedAssign(const AssignStatement& assign);
+	void EmitInvariant(const Type* type, llvm::Value* value);
+	void EmitExitCheck();
 	void EmitIf(const IfStatement& stmt);
 	void EmitWhile(const WhileStatement& stmt);
 	void EmitFor(const ForStatement& stmt);
@@ -203,6 +208,10 @@ private:
 	std::vector<LoopTargets> mLoops;
         std::vector<std::size_t> mLoopTryBase;
 	std::map<const Type*, llvm::Function*> mCopies;
+	std::map<const Type*, const FunctionSymbol*> mInvariants;
+	std::set<const Expression*> mWatched;
+	std::vector<std::pair<const Type*, llvm::Value*>> mTouched;
+	const FunctionStatement* mChecked = nullptr;
         struct ThrowFrame {
                 llvm::BasicBlock* catchDispatch;
                 const Statement* finallyBody = nullptr;

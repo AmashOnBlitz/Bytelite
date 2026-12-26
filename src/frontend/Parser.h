@@ -52,6 +52,8 @@ private:
 
 	StatementPointer ParseBlock();
 	StatementPointer ParseIf();
+	StatementPointer ParseContract();
+	StatementPointer ParseInvariant(const std::string& typeName);
 	StatementPointer ParseWhile();
 	StatementPointer Body();
 	StatementPointer ParseReturn();

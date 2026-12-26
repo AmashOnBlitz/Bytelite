@@ -1,0 +1,47 @@
+fn bump(ref value: Int) -> Void
+{
+	value = value + 1;
+}
+
+fn main() -> Int
+{
+	var one = 1;
+	var other = 2;
+	ref alias = one;
+
+	// Assignment THROUGH the ref: copies other's VALUE into one.
+	// The ref itself does NOT rebind; it still points at one.
+	alias = other;
+	print(one);
+	print(other);
+	print(alias);
+
+	// Independence: a later write to other must NOT flow into one/alias.
+	other = 99;
+	print(one);
+	print(alias);
+
+	// Writes through the ref still land in one.
+	alias = 40;
+	print(one);
+
+	// And writes to one are seen through the alias: same storage.
+	one = 7;
+	print(alias);
+
+	// isRef is a property of the DECLARATION; assignments never change it.
+	print(isRef(alias));
+	print(isRef(other));
+
+	// A ref passed to a ref parameter: still one's storage.
+	bump(alias);
+	print(one);
+
+	// The only way to point somewhere else: declare a NEW ref.
+	ref otherAlias = other;
+	otherAlias = 5;
+	print(other);
+	print(one);
+	print(isRef(otherAlias));
+	return 0;
+}

@@ -125,6 +125,8 @@ private:
 	void CheckBlock(BlockStatement& block);
 	void CheckAssign(AssignStatement& assign);
 	void CheckIf(IfStatement& stmt);
+	void CheckContract(IfStatement& stmt);
+	void PlaceContracts(FunctionStatement& function);
 	void CollectNullChecks(
 		const Expression& cond,
 		std::vector<int>& whenTrue,
@@ -252,6 +254,10 @@ private:
 	std::set<int> mAssigned;
 	bool mReachable = true;
 	bool mInAssignTarget = false;
+	bool mInInvariant = false;
+	bool mHasEnsure = false;
+	int mContractDepth = 0;
+	const Statement* mFinalReturn = nullptr;
 	std::set<int> mNarrowed;
 	std::map<std::string, std::vector<FunctionStatement*>> mGenerics;
 	std::vector<PendingInstance> mPending;
