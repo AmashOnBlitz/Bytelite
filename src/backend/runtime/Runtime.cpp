@@ -97,6 +97,22 @@ extern "C" {
 		return memory;
 	}
 
+	void* bl_ref_resolve(const BlRef* ref, int line)
+	{
+		if (!ref->array)
+			return ref->base;
+		if (ref->index >= ref->array->length)
+			bl_panic("ref points past the end of its array", line);
+		return static_cast<char*>(ref->array->data)
+			+ static_cast<std::size_t>(ref->index * ref->stride + ref->offset);
+	}
+
+	void bl_ref_check(const BlRef* ref, const void* passed, int line)
+	{
+		if (ref->array && bl_ref_resolve(ref, line) != passed)
+			bl_panic("array was resized while one of its elements was passed by ref", line);
+	}
+
 	BlString* bl_str_concat(const BlString* a, const BlString* b)
 	{
 		const long long length = a->length + b->length;

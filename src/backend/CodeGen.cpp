@@ -860,15 +860,15 @@ void CodeGen::EmitGlobals(std::vector<StatementPointer>& program)
 		if (decl->isRef) {
 			auto* slot = new llvm::GlobalVariable(
 				*mModule,
-				mBuilder.getPtrTy(),
+				RefType(),
 				false,
 				llvm::GlobalValue::InternalLinkage,
-				llvm::ConstantPointerNull::get(mBuilder.getPtrTy()),
+				llvm::Constant::getNullValue(RefType()),
 				decl->name
 			);
-			mBuilder.CreateStore(Place(*decl->init), slot);
+			mBuilder.CreateStore(mBuilder.CreateLoad(RefType(), BindRef(*decl->init)), slot);
 			mGlobals[decl->symbolId] = slot;
-			mRefs.insert(decl->symbolId);
+			mElementRefs.insert(decl->symbolId);
 			continue;
 		}
 
@@ -1046,10 +1046,8 @@ void CodeGen::EmitBlock(const BlockStatement& block)
 void CodeGen::EmitVarDecl(const VarDeclStatement& decl)
 {
 	if (decl.isRef) {
-		llvm::AllocaInst* slot = EntryAlloca(mBuilder.getPtrTy(), decl.name);
-		mBuilder.CreateStore(Place(*decl.init), slot);
-		mLocals[decl.symbolId] = slot;
-		mRefs.insert(decl.symbolId);
+		mLocals[decl.symbolId] = BindRef(*decl.init);
+		mElementRefs.insert(decl.symbolId);
 		return;
 	}
 
@@ -1069,27 +1067,34 @@ void CodeGen::EmitAssign(const AssignStatement& assign)
 		Rebind(*assign.target, *assign.value);
 		return;
 	}
-	llvm::Value* place = Place(*assign.target);
-	const Type* type = assign.target->type;
+	const bool moves = MayMove(*assign.target);
+	mPendingTouched.clear();
+	llvm::Value* target = moves ? BindRef(*assign.target) : Place(*assign.target);
+	const auto pending = std::move(mPendingTouched);
+	mPendingTouched.clear();
 
+	const bool step = assign.op == "++" || assign.op == "--";
+	llvm::Value* right = step ? mBuilder.getInt64(1) : Expr(*assign.value);
+
+	llvm::Value* place = moves ? ResolveRef(target, assign.line) : target;
+	for (const auto& entry : pending)
+		mTouched.push_back({ entry.first, ResolveRef(entry.second, assign.line) });
+
+	const Type* type = assign.target->type;
 	if (assign.op == "=") {
-		mBuilder.CreateStore(Expr(*assign.value), place);
+		mBuilder.CreateStore(right, place);
 		return;
 	}
 
 	llvm::Type* llvmType = LowerType(type, assign.line, assign.column);
+	llvm::Value* current = mBuilder.CreateLoad(llvmType, place);
 	if (assign.userOperator) {
-		llvm::Value* right = Expr(*assign.value);
-		llvm::Value* current = mBuilder.CreateLoad(llvmType, place);
 		mBuilder.CreateStore(
 			CallUser(*assign.userOperator, { current, right }, assign.line, assign.column),
 			place
 		);
 		return;
 	}
-	const bool step = assign.op == "++" || assign.op == "--";
-	llvm::Value* right = step ? mBuilder.getInt64(1) : Expr(*assign.value);
-	llvm::Value* current = mBuilder.CreateLoad(llvmType, place);
 	llvm::Value* res = Arith(assign.op.substr(0, 1), type, current, right, assign.line);
 	mBuilder.CreateStore(res, place);
 }
@@ -1571,6 +1576,8 @@ llvm::Value* CodeGen::Place(const Expression& target)
 		Unsupported(target.line, target.column, "assigning to this expression");
 
 	llvm::Value* slot = Slot(*ident);
+	if (mElementRefs.count(ident->symbolId))
+		return ResolveRef(slot, ident->line);
 	if (mRefs.count(ident->symbolId))
 		return mBuilder.CreateLoad(mBuilder.getPtrTy(), slot);
 	return slot;
@@ -1591,8 +1598,99 @@ llvm::Value* CodeGen::Slot(const IdentExpr& ident)
 
 void CodeGen::Rebind(const Expression& ref, const Expression& target)
 {
+	const auto& name = static_cast<const IdentExpr&>(ref);
+	if (mElementRefs.count(name.symbolId)) {
+		llvm::Value* bound = mBuilder.CreateLoad(RefType(), BindRef(target));
+		mBuilder.CreateStore(bound, Slot(name));
+		return;
+	}
 	llvm::Value* place = Place(target);
-	mBuilder.CreateStore(place, Slot(static_cast<const IdentExpr&>(ref)));
+	mBuilder.CreateStore(place, Slot(name));
+}
+
+llvm::StructType* CodeGen::RefType()
+{
+	// Mirrors struct BlRef in Runtime.h.
+	llvm::Type* ptr = mBuilder.getPtrTy();
+	llvm::Type* integer = mBuilder.getInt64Ty();
+	return llvm::StructType::get(mBuilder.getContext(), { ptr, ptr, integer, integer, integer });
+}
+
+bool CodeGen::MayMove(const Expression& target) const
+{
+	if (auto* ident = dynamic_cast<const IdentExpr*>(&target))
+		return mElementRefs.count(ident->symbolId) > 0;
+	if (auto* index = dynamic_cast<const IndexExpr*>(&target))
+		return !index->userOperator;
+	if (auto* member = dynamic_cast<const MemberExpr*>(&target))
+		return !member->constant && member->fieldIndex >= 0 && member->object->type->kind == TypeKind::Struct
+			&& IsPlace(*member->object) && MayMove(*member->object);
+	return false;
+}
+
+llvm::Value* CodeGen::BindRef(const Expression& target)
+{
+	llvm::StructType* refType = RefType();
+
+	if (auto* member = dynamic_cast<const MemberExpr*>(&target); member && MayMove(target)) {
+		const Type* objType = member->object->type;
+		llvm::StructType* type = StructFor(objType, member->line, member->column);
+		unsigned fieldIndex = member->fieldIndex;
+		auto mapIt = mStructFieldIndexMap.find(objType);
+		if (mapIt != mStructFieldIndexMap.end() && fieldIndex < mapIt->second.size())
+			fieldIndex = mapIt->second[fieldIndex];
+
+		llvm::Value* ref = BindRef(*member->object);
+		if (mWatched.count(member) && mInvariants.count(objType)) {
+			llvm::AllocaInst* object = EntryAlloca(refType, "ref.object");
+			mBuilder.CreateStore(mBuilder.CreateLoad(refType, ref), object);
+			mPendingTouched.push_back({ objType, object });
+		}
+
+		llvm::Value* baseSlot = mBuilder.CreateStructGEP(refType, ref, 0);
+		llvm::Value* base = mBuilder.CreateLoad(mBuilder.getPtrTy(), baseSlot);
+		mBuilder.CreateStore(mBuilder.CreateStructGEP(type, base, fieldIndex), baseSlot);
+
+		llvm::Value* offsetSlot = mBuilder.CreateStructGEP(refType, ref, 4);
+		llvm::Value* offset = mBuilder.CreateLoad(mBuilder.getInt64Ty(), offsetSlot);
+		llvm::Value* field = mBuilder.CreatePtrToInt(
+			mBuilder.CreateStructGEP(type, llvm::ConstantPointerNull::get(mBuilder.getPtrTy()), fieldIndex),
+			mBuilder.getInt64Ty());
+		mBuilder.CreateStore(mBuilder.CreateAdd(offset, field), offsetSlot);
+		return ref;
+	}
+
+	llvm::AllocaInst* ref = EntryAlloca(refType, "ref");
+
+	if (auto* ident = dynamic_cast<const IdentExpr*>(&target); ident && MayMove(target)) {
+		mBuilder.CreateStore(mBuilder.CreateLoad(refType, Slot(*ident)), ref);
+		return ref;
+	}
+
+	mBuilder.CreateStore(llvm::Constant::getNullValue(refType), ref);
+	auto set = [&](unsigned field, llvm::Value* value) {
+		mBuilder.CreateStore(value, mBuilder.CreateStructGEP(refType, ref, field));
+	};
+
+	if (auto* index = dynamic_cast<const IndexExpr*>(&target); index && !index->userOperator) {
+		llvm::Type* elementType = LowerType(index->type, index->line, index->column);
+		ArrayHeader();
+		llvm::Value* array = Expr(*index->object);
+		llvm::Value* position = Expr(*index->index);
+		GuardPanic(mBuilder.CreateICmpUGE(position, ArrayLength(array)), "index out of range", index->line);
+		set(1, array);
+		set(2, position);
+		set(3, SizeOf(elementType));
+		return ref;
+	}
+
+	set(0, Place(target));
+	return ref;
+}
+
+llvm::Value* CodeGen::ResolveRef(llvm::Value* ref, int line)
+{
+	return RuntimeCall("bl_ref_resolve", mBuilder.getPtrTy(), { ref, mBuilder.getInt32(line) });
 }
 
 llvm::Value* CodeGen::Expr(const Expression& expr)
@@ -2066,10 +2164,18 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
 			Unsupported(call.line, call.column, "method call without a target object");
 		arguments.push_back(Expr(*member->object));
 	}
+	std::vector<std::pair<llvm::Value*, llvm::Value*>> elementArgs;
         for (std::size_t i = 0; i < call.args.size(); i++) {
                 const std::size_t at = call.target->isMethod ? i + 1 : i;
                 const Type* paramType = call.target->params[at];
                 if (at < call.target->paramRefs.size() && call.target->paramRefs[at]) {
+			if (MayMove(*call.args[i])) {
+				llvm::Value* ref = BindRef(*call.args[i]);
+				llvm::Value* address = ResolveRef(ref, call.line);
+				elementArgs.push_back({ ref, address });
+				arguments.push_back(address);
+				continue;
+			}
                         arguments.push_back(Place(*call.args[i]));
                         continue;
                 }
@@ -2084,6 +2190,8 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
 	}
 
         llvm::Value* result = mBuilder.CreateCall(callee, arguments);
+	for (const auto& [ref, address] : elementArgs)
+		RuntimeCall("bl_ref_check", mBuilder.getVoidTy(), { ref, address, mBuilder.getInt32(call.line) });
         if (call.target->returnType->kind == TypeKind::Struct && call.target->returnType->isNative) {
                 llvm::StructType* slotType = StructFor(call.target->returnType, call.line, call.column);
                 result = mBuilder.CreateLoad(slotType, result);

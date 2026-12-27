@@ -155,6 +155,10 @@ private:
 	llvm::Value* Place(const Expression& target);
 	llvm::Value* Slot(const IdentExpr& ident);
 	void Rebind(const Expression& ref, const Expression& target);
+	llvm::StructType* RefType();
+	bool MayMove(const Expression& target) const;
+	llvm::Value* BindRef(const Expression& target);
+	llvm::Value* ResolveRef(llvm::Value* ref, int line);
 	llvm::Value* ObjectPlace(const Expression& object);
 	llvm::Value* ElementPlace(const IndexExpr& index);
 	llvm::Value* FieldPlace(const MemberExpr& member);
@@ -205,6 +209,8 @@ private:
 	std::map<int, llvm::Value*> mLocals;
 	std::map<int, llvm::Value*> mGlobals;
 	std::set<int> mRefs;
+	std::set<int> mElementRefs; // 'ref' variables whose slot holds a BlRef
+	std::vector<std::pair<const Type*, llvm::Value*>> mPendingTouched;
 	std::map<std::string, llvm::Constant*> mStrings;
 	std::map<const Type*, llvm::StructType*> mStructs;
 	std::map<const Type*, std::vector<unsigned>> mStructFieldIndexMap;

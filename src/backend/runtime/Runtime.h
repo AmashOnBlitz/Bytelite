@@ -13,13 +13,21 @@ struct BlArray {
 	void* data;
 };
 
+struct BlRef {
+	void* base;
+	BlArray* array;
+	long long index;
+	long long stride;
+	long long offset;
+};
+
 struct BlError {
-		BlString* message;
+	BlString* message;
 };
 
 struct BlException {
 	void* value;
-		BlError* error;
+	BlError* error;
 	const char* kind;
 	int line;
 };
@@ -34,17 +42,20 @@ extern "C" {
 
 	void* bl_push_jump();
 	void bl_pop_frames(long long count);
-		[[noreturn]] void bl_throw_error(BlString* message);
-		[[noreturn]] void bl_throw_value(void* value, const char* kind, BlString* message);
+	[[noreturn]] void bl_throw_error(BlString* message);
+	[[noreturn]] void bl_throw_value(void* value, const char* kind, BlString* message);
 	[[noreturn]] void bl_rethrow();
 	void* bl_current_exception();
-		BlError* bl_current_error();
+	BlError* bl_current_error();
 	BlString* bl_exception_text();
 	bool bl_exception_matches(const char* kind);
 	void bl_clear_exception();
 
 	BlString* bl_str_concat(const BlString* a, const BlString* b);
 	bool bl_str_eq(const BlString* a, const BlString* b);
+
+	void* bl_ref_resolve(const BlRef* ref, int line);
+	void bl_ref_check(const BlRef* ref, const void* passed, int line);
 
 	BlArray* bl_array_new(long long length, long long elementSize);
 	void bl_array_reserve(BlArray* array, long long capacity, long long elementSize);
