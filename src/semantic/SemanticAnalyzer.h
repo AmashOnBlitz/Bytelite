@@ -168,6 +168,14 @@ private:
 	bool CheckRefArgument(CallExpr& call, const FunctionSymbol& function, std::size_t index);
 	const Type* CheckIndirectCall(CallExpr& call, const Type* calleeType, bool argsOk);
 	bool CheckIsRef(CallExpr& call, bool& answer);
+	const Symbol* RefReceiver(const Expression& expr, const std::string& method);
+	bool CheckStorage(ExpressionPointer& slot);
+	bool IsWritablePlace(const Expression& place);
+	bool ThroughLetObject(const Expression& place);
+	bool InLetArray(const Expression& place);
+	void CheckRebind(IdentExpr& ref, ExpressionPointer& target, int line, int column, const std::string& op);
+	void CheckPointAssign(AssignStatement& assign);
+	const Type* CheckIdentity(BinaryExpr& binary, bool viaPointsTo);
 	const Type* CallByName(
 		CallExpr& call,
 		const std::string& name,

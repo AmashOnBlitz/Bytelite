@@ -19,6 +19,9 @@ enum class TokenType {
 
 	Equal,
 	EqualEqual,
+	EqualEqualEqual,
+	BangEqualEqual,
+	ColonEqual,
 	//Bang,
 	BangEqual,
 	Less,
@@ -133,6 +136,9 @@ inline const char* TokenTypeName(TokenType type) {
 
 	case TokenType::Equal:         return "Equal";
 	case TokenType::EqualEqual:    return "EqualEqual";
+	case TokenType::EqualEqualEqual: return "EqualEqualEqual";
+	case TokenType::BangEqualEqual: return "BangEqualEqual";
+	case TokenType::ColonEqual:    return "ColonEqual";
 	//case TokenType::Bang:          return "Bang";
 	case TokenType::BangEqual:     return "BangEqual";
 	case TokenType::Less:          return "Less";

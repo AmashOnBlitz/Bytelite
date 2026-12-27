@@ -153,6 +153,8 @@ private:
 	);
 	bool IsPlace(const Expression& expr) const;
 	llvm::Value* Place(const Expression& target);
+	llvm::Value* Slot(const IdentExpr& ident);
+	void Rebind(const Expression& ref, const Expression& target);
 	llvm::Value* ObjectPlace(const Expression& object);
 	llvm::Value* ElementPlace(const IndexExpr& index);
 	llvm::Value* FieldPlace(const MemberExpr& member);
@@ -202,6 +204,7 @@ private:
 	llvm::Function* mGlobalInit = nullptr;
 	std::map<int, llvm::Value*> mLocals;
 	std::map<int, llvm::Value*> mGlobals;
+	std::set<int> mRefs;
 	std::map<std::string, llvm::Constant*> mStrings;
 	std::map<const Type*, llvm::StructType*> mStructs;
 	std::map<const Type*, std::vector<unsigned>> mStructFieldIndexMap;

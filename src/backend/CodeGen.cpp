@@ -858,7 +858,17 @@ void CodeGen::EmitGlobals(std::vector<StatementPointer>& program)
 			continue;
 
 		if (decl->isRef) {
-			mGlobals[decl->symbolId] = Place(*decl->init);
+			auto* slot = new llvm::GlobalVariable(
+				*mModule,
+				mBuilder.getPtrTy(),
+				false,
+				llvm::GlobalValue::InternalLinkage,
+				llvm::ConstantPointerNull::get(mBuilder.getPtrTy()),
+				decl->name
+			);
+			mBuilder.CreateStore(Place(*decl->init), slot);
+			mGlobals[decl->symbolId] = slot;
+			mRefs.insert(decl->symbolId);
 			continue;
 		}
 
@@ -925,7 +935,10 @@ void CodeGen::EmitFunction(FunctionStatement& function)
 		const Parameter& param = function.params[paramIndex];
 		argument.setName(param.name);
 		if (param.isRef) {
-			mLocals[param.symbolId] = &argument;
+			llvm::AllocaInst* slot = EntryAlloca(mBuilder.getPtrTy(), param.name);
+			mBuilder.CreateStore(&argument, slot);
+			mLocals[param.symbolId] = slot;
+			mRefs.insert(param.symbolId);
 			continue;
 		}
 		llvm::AllocaInst* slot = EntryAlloca(argument.getType(), param.name);
@@ -1033,7 +1046,10 @@ void CodeGen::EmitBlock(const BlockStatement& block)
 void CodeGen::EmitVarDecl(const VarDeclStatement& decl)
 {
 	if (decl.isRef) {
-		mLocals[decl.symbolId] = Place(*decl.init);
+		llvm::AllocaInst* slot = EntryAlloca(mBuilder.getPtrTy(), decl.name);
+		mBuilder.CreateStore(Place(*decl.init), slot);
+		mLocals[decl.symbolId] = slot;
+		mRefs.insert(decl.symbolId);
 		return;
 	}
 
@@ -1049,6 +1065,10 @@ void CodeGen::EmitVarDecl(const VarDeclStatement& decl)
 
 void CodeGen::EmitAssign(const AssignStatement& assign)
 {
+	if (assign.rebind) {
+		Rebind(*assign.target, *assign.value);
+		return;
+	}
 	llvm::Value* place = Place(*assign.target);
 	const Type* type = assign.target->type;
 
@@ -1550,15 +1570,29 @@ llvm::Value* CodeGen::Place(const Expression& target)
 	if (!ident)
 		Unsupported(target.line, target.column, "assigning to this expression");
 
-	auto global = mGlobals.find(ident->symbolId);
+	llvm::Value* slot = Slot(*ident);
+	if (mRefs.count(ident->symbolId))
+		return mBuilder.CreateLoad(mBuilder.getPtrTy(), slot);
+	return slot;
+}
+
+llvm::Value* CodeGen::Slot(const IdentExpr& ident)
+{
+	auto global = mGlobals.find(ident.symbolId);
 	if (global != mGlobals.end())
 		return global->second;
 
-	auto local = mLocals.find(ident->symbolId);
+	auto local = mLocals.find(ident.symbolId);
 	if (local != mLocals.end())
 		return local->second;
 
-	Unsupported(ident->line, ident->column, "the name '" + ident->name + "'");
+	Unsupported(ident.line, ident.column, "the name '" + ident.name + "'");
+}
+
+void CodeGen::Rebind(const Expression& ref, const Expression& target)
+{
+	llvm::Value* place = Place(target);
+	mBuilder.CreateStore(place, Slot(static_cast<const IdentExpr&>(ref)));
 }
 
 llvm::Value* CodeGen::Expr(const Expression& expr)
@@ -1866,6 +1900,13 @@ llvm::Value* CodeGen::EmitUnary(const UnaryExpr& unary)
 
 llvm::Value* CodeGen::EmitBinary(const BinaryExpr& binary)
 {
+	if (binary.identity) {
+		llvm::Value* left = Place(*binary.left);
+		llvm::Value* right = Place(*binary.right);
+		return binary.negated
+			? mBuilder.CreateICmpNE(left, right)
+			: mBuilder.CreateICmpEQ(left, right);
+	}
 	if (binary.userOperator) {
 		llvm::Value* left = Expr(*binary.left);
 		llvm::Value* right = Expr(*binary.right);
@@ -1978,6 +2019,11 @@ llvm::Value* CodeGen::EmitCall(const CallExpr& call)
 {
 	if (call.constructs)
 		return EmitConstruct(call);
+
+	if (call.builtin == "pointTo") {
+		Rebind(*static_cast<const MemberExpr&>(*call.callee).object, *call.args[0]);
+		return nullptr;
+	}
 
 	if (!call.builtin.empty())
 		return EmitBuiltin(call);

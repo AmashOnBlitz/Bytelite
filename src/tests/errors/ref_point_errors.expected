@@ -1,0 +1,18 @@
+10:4 ':=' can't point reference 'r' at something immutable; it was declared with 'let'
+11:4 reference 'r' is Int, but the new target is Float
+12:7 a variable, field or array element is needed here, not a value
+13:4 ':=' points a ref at another variable, and the left side is not a ref; use '=' to copy a value
+14:2 'pointTo' only works on a ref variable or ref parameter
+15:2 'pointTo' takes one variable, like r.pointTo(x)
+16:2 'pointsTo()' can't be used on its own; compare it, like r.pointsTo() == x
+17:10 '===' compares variables of one type, but this is Int and Float
+18:14 a variable, field or array element is needed here, not a value
+19:8 'pointsTo' only works on a ref variable or ref parameter
+21:4 ':=' can't point reference 'r' at something immutable; it was declared with 'let'
+22:5 global reference 'gr' can only point at global data
+24:2 'pointTo' can't point reference 'r' at something immutable; it was declared with 'let'
+27:8 a variable, field or array element is needed here, not a value
+28:2 cannot bind reference 'bad' to an immutable variable; it was declared with 'let'
+29:9 cannot pass an immutable variable to reference parameter 'v' of 'change'; it was declared with 'let'
+30:2 cannot bind reference 'el' to an immutable variable; it was declared with 'let'
+31:9 cannot pass an immutable variable to reference parameter 'v' of 'change'; it was declared with 'let'

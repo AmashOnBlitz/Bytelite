@@ -1,0 +1,35 @@
+Struct P { var x: Int; }
+var g = 1;
+ref gr = g;
+fn main() -> Int {
+	var a = 1;
+	var b = 2;
+	let c = 3;
+	var f = 1.5;
+	ref r = a;
+	r := c;
+	r := f;
+	r := 5;
+	a := b;
+	a.pointTo(b);
+	r.pointTo(a, b);
+	r.pointsTo();
+	print(r === f);
+	print(r === 5);
+	print(a.pointsTo() == b);
+	let p = P(1);
+	r := p.x;
+	gr := a;
+	let arr = [1];
+	r.pointTo(arr[0]);
+	var s: String = "hi";
+	ref rs = s;
+	rs := s[0];
+	ref bad = p.x;
+	change(p.x);
+	ref el = arr[0];
+	change(arr[0]);
+	return 0;
+}
+
+fn change(ref v: Int) -> Void { v = 9; }

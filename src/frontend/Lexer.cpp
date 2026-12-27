@@ -256,6 +256,10 @@ Token Lexer::scanToken() {
 	case '=': {
 		if (nxt == '=') {
 			Advance();
+			if (Current() == '=') {
+				Advance();
+				return MakeToken(TokenType::EqualEqualEqual);
+			}
 			return MakeToken(TokenType::EqualEqual);
 		}
 		else {
@@ -265,6 +269,10 @@ Token Lexer::scanToken() {
 	case '!': {
 		if (nxt == '=') {
 			Advance();
+			if (Current() == '=') {
+				Advance();
+				return MakeToken(TokenType::BangEqualEqual);
+			}
 			return MakeToken(TokenType::BangEqual);
 		}
 		else {
@@ -298,7 +306,13 @@ Token Lexer::scanToken() {
 	case ']': return MakeToken(TokenType::RBracket);
 
 	case ',': return MakeToken(TokenType::Comma);
-	case ':': return MakeToken(TokenType::Colon);
+	case ':': {
+		if (nxt == '=') {
+			Advance();
+			return MakeToken(TokenType::ColonEqual);
+		}
+		return MakeToken(TokenType::Colon);
+	}
 	case '?': {
 		if (nxt == '.') {
 			Advance();

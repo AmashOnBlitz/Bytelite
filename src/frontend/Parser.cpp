@@ -10,7 +10,9 @@ namespace {
 	{ TokenType::KwOr },
 	{ TokenType::KwAnd },
 	{ TokenType::EqualEqual,
-	TokenType::BangEqual },
+	TokenType::BangEqual,
+	TokenType::EqualEqualEqual,
+	TokenType::BangEqualEqual },
 	{ TokenType::Less,
 	TokenType::LessEqual,
 	TokenType::Greater,
@@ -498,7 +500,8 @@ StatementPointer Parser::SimpleStatement(bool expectSemi)
 		TokenType::PlusEqual,
 		TokenType::MinusEqual,
 		TokenType::StarEqual,
-		TokenType::SlashEqual })
+		TokenType::SlashEqual,
+		TokenType::ColonEqual })
 		) {
 		const Token opr = Previous();
 		if (!IsPlace(*target)) {
@@ -969,7 +972,8 @@ ExpressionPointer Parser::ParseInterpolated()
 std::string Parser::ParseOperatorName()
 {
 	if (MatchAny({ TokenType::Plus, TokenType::Minus, TokenType::Star, TokenType::Slash,
-				   TokenType::Percent, TokenType::EqualEqual, TokenType::Less,
+				   TokenType::Percent, TokenType::EqualEqual, TokenType::EqualEqualEqual,
+				   TokenType::ColonEqual, TokenType::Less,
 				   TokenType::LessEqual, TokenType::Greater, TokenType::GreaterEqual })) {
 		return "operator" + std::string(Previous().lexeme);
 	}

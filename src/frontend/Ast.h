@@ -290,6 +290,7 @@ public:
 	ExpressionPointer right;
 	const FunctionSymbol* userOperator = nullptr;
 	bool negated = false;
+	bool identity = false;
 	BinaryExpr(std::string o, ExpressionPointer a, ExpressionPointer b, int l, int c)
 		: Expression(l, c), op(std::move(o)), left(std::move(a)), right(std::move(b)) {
 	}
@@ -483,6 +484,7 @@ public:
 	ExpressionPointer target;
 	ExpressionPointer value;
 	const FunctionSymbol* userOperator = nullptr;
+	bool rebind = false;
 	AssignStatement(std::string o, ExpressionPointer t, ExpressionPointer v, int l, int c)
 		: Statement(l, c), op(std::move(o)), target(std::move(t)), value(std::move(v)) {
 	}

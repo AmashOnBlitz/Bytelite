@@ -1,0 +1,118 @@
+Struct Point { var x: Int; var y: Int; }
+Class Box { var v: Int; fn init(v: Int) { self.v = v; } }
+Struct Pair { var a: Int; var b: Int; }
+
+fn operator===(a: Pair, b: Pair) -> Bool { return a.a == b.a; }
+fn operator:=(a: Pair, b: Pair) -> Pair { return Pair(b.a, a.b); }
+
+var ga = 1;
+var gb = 2;
+ref gr = ga;
+
+fn moveGlobal() -> Void { gr := gb; }
+
+fn retarget(ref value: Int) -> Void {
+	var local = 100;
+	value = 7;
+	value := local;
+	value = 101;
+	print(local);
+}
+
+fn pick<T>(ref a: T, ref b: T) -> Bool {
+	ref r = a;
+	r := b;
+	return r === b;
+}
+
+fn main() -> Int {
+	var a = 1;
+	var b = 2;
+	ref r = a;
+	r.pointTo(b);
+	r = 10;
+	print("${a} ${b}");
+	r := a;
+	r = 3;
+	print("${a} ${b}");
+
+	var c = 5;
+	var d = 5;
+	ref s = c;
+	print(s.pointsTo() == c);
+	print(s.pointsTo() != c);
+	print(c == s.pointsTo());
+	print(s === c);
+	print(s === d);
+	print(s !== d);
+	print(s == d);
+
+	ref t = s;
+	s := d;
+	print(t === c);
+	print(t.pointsTo() == s);
+
+	var nums = [1, 2, 3];
+	var p = Point(1, 2);
+	ref e = nums[0];
+	e := nums[2];
+	e = 30;
+	print(nums);
+	print(e === nums[2]);
+	e := p.y;
+	e = 20;
+	print(p.y);
+
+	var box = Box(4);
+	e := box.v;
+	e++;
+	e += 2;
+	print(box.v);
+
+	var k = 0;
+	ref it = nums[0];
+	for (var i = 0; i < 3; i++) {
+		it := nums[i];
+		k += it;
+	}
+	print(k);
+
+	var n = 50;
+	retarget(n);
+	print(n);
+
+	moveGlobal();
+	gr = 22;
+	print("${ga} ${gb}");
+	print(gr === gb);
+
+	var x = Pair(1, 2);
+	var y = Pair(1, 9);
+	print(x === y);
+	print(x !== y);
+	ref rx = x;
+	print(rx.pointsTo() == y);
+	print(rx.pointsTo() == x);
+	var z = Pair(8, 8);
+	x := z;
+	print("${x.a} ${x.b}");
+	rx := y;
+	print("${x.a} ${rx === y}");
+	rx.pointTo(z);
+	print(rx.pointsTo() == z);
+
+	var m: Int? = 4;
+	var none: Int? = null;
+	ref o = m;
+	if (o != null) {
+		print(o === m);
+		o := none;
+		print(o ?? -1);
+	}
+
+	var u = "u";
+	var v = "v";
+	print(pick(u, v));
+
+	return 0;
+}

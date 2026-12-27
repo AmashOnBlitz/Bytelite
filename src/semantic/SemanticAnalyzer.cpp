@@ -1193,10 +1193,21 @@ bool SemanticAnalyzer::CheckOperatorDecl(
 		return false;
 	}
 
-	const bool mustBeBool = (op == "==" || op == "<" || op == ">" || op == "<=" || op == ">=");
+	const bool mustBeBool = (op == "==" || op == "===" || op == "<" || op == ">" || op == "<=" || op == ">=");
 	if (mustBeBool && returnType != mTypes.Bool()) {
 		Error(function.line, function.column, "operator" + op + " must return Bool");
 		return false;
+	}
+	if (op == ":=" && returnType == mTypes.Void()) {
+		Error(function.line, function.column, "operator:= must return the value to store, not Void");
+		return false;
+	}
+	if (op == ":=" || op == "===") {
+		for (const auto& param : function.params) {
+			if (!param.isRef) continue;
+			Error(function.line, function.column, "operator" + op + " can't take 'ref' parameters");
+			return false;
+		}
 	}
 	return true;
 }
@@ -1446,6 +1457,10 @@ bool SemanticAnalyzer::IsPlaceExpr(Expression& expr) const
 
 void SemanticAnalyzer::CheckAssign(AssignStatement& assign)
 {
+	if (assign.op == ":=") {
+		CheckPointAssign(assign);
+		return;
+	}
 	mInAssignTarget = true;
 	const Type* placeType = CheckExpr(assign.target);
 	mInAssignTarget = false;
@@ -2210,6 +2225,9 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 
 	if (decl.isRef) {
 		decl.resolvedType = CheckRefVariable(decl, declared);
+		if (kind == SymbolKind::Global) {
+			if (Symbol* symbol = Current().Lookup(decl.name)) symbol->kind = SymbolKind::Global;
+		}
 		return;
 	}
 
@@ -2542,6 +2560,21 @@ const Type* SemanticAnalyzer::BinaryResult(const std::string& op, const Type* le
 
 const Type* SemanticAnalyzer::CheckBinary(BinaryExpr& binary)
 {
+	const bool strict = binary.op == "===" || binary.op == "!==";
+	bool viaPointsTo = false;
+	if (strict || binary.op == "==" || binary.op == "!=") {
+		for (ExpressionPointer* side : { &binary.left, &binary.right }) {
+			auto* call = dynamic_cast<CallExpr*>(side->get());
+			if (!call || !call->args.empty() || !call->typeArgs.empty()) continue;
+			if (!RefReceiver(*call->callee, "pointsTo")) continue;
+			ExpressionPointer object = std::move(static_cast<MemberExpr*>(call->callee.get())->object);
+			*side = std::move(object);
+			viaPointsTo = true;
+		}
+	}
+	if (strict || viaPointsTo)
+		return CheckIdentity(binary, viaPointsTo);
+
 	const Type* left = CheckExpr(binary.left);
 	const Type* right = CheckExpr(binary.right);
 	if (IsError(left) || IsError(right)) return mTypes.Error();
@@ -2650,6 +2683,27 @@ std::vector<const FunctionSymbol*> SemanticAnalyzer::VisibleFunctions(
 
 const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 {
+	if (const Symbol* receiver = RefReceiver(*call.callee, "pointTo")) {
+		auto* object = static_cast<MemberExpr*>(call.callee.get())->object.get();
+		auto* ref = static_cast<IdentExpr*>(object);
+		ref->symbolId = receiver->id;
+		ref->isGlobal = (receiver->kind == SymbolKind::Global);
+		ref->type = receiver->type;
+		if (call.args.size() != 1 || !call.typeArgs.empty()) {
+			Error(call.line, call.column, "'pointTo' takes one variable, like r.pointTo(x)");
+			return mTypes.Error();
+		}
+		call.builtin = "pointTo";
+		if (IsError(CheckExpr(call.args[0]))) return mTypes.Error();
+		CheckRebind(*ref, call.args[0], call.line, call.column, "pointTo");
+		return mTypes.Void();
+	}
+	if (RefReceiver(*call.callee, "pointsTo")) {
+		Error(call.line, call.column,
+			"'pointsTo()' can't be used on its own; compare it, like r.pointsTo() == x");
+		return mTypes.Error();
+	}
+
 	std::vector<const Type*> argTypes;
 	bool argsOk = true;
 	for (std::size_t i = 0; i < call.args.size(); i++) {
@@ -2705,6 +2759,11 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 
 		const Type* objType = CheckExpr(member->object);
 		if (IsError(objType)) return mTypes.Error();
+
+		if ((member->name == "pointTo" || member->name == "pointsTo") && !objType->IsUserType()) {
+			Error(call.line, call.column, "'" + member->name + "' only works on a ref variable or ref parameter");
+			return mTypes.Error();
+		}
 
 		if (objType->kind == TypeKind::Array) {
 			const std::set<std::string> changers = {
@@ -3018,7 +3077,7 @@ bool SemanticAnalyzer::CheckRefArgument(CallExpr& call, const FunctionSymbol& fu
 			mutablePlace = owner->fields[member->fieldIndex].isMutable;
 	}
 
-	if (!mutablePlace) {
+	if (!mutablePlace || ThroughLetObject(arg) || InLetArray(arg)) {
 		Error(arg.line, arg.column,
 			"cannot pass an immutable variable to reference " + name
 			+ " of '" + function.name + "'; it was declared with 'let'");
@@ -4207,7 +4266,7 @@ const Type* SemanticAnalyzer::CheckRefVariable(VarDeclStatement& decl, const Typ
 			mutableTarget = owner->fields[member->fieldIndex].isMutable;
 	}
 
-	if (!mutableTarget) {
+	if (!mutableTarget || ThroughLetObject(*target) || InLetArray(*target)) {
 		Error(decl.line, decl.column,
 			"cannot bind reference '" + decl.name + "' to an immutable variable; it was declared with 'let'");
 	}
@@ -4228,4 +4287,206 @@ const Type* SemanticAnalyzer::CheckRefVariable(VarDeclStatement& decl, const Typ
 	decl.symbolId = symbol.id;
 	mAssigned.insert(symbol.id);
 	return type;
+}
+
+const Symbol* SemanticAnalyzer::RefReceiver(const Expression& expr, const std::string& method)
+{
+	auto* member = dynamic_cast<const MemberExpr*>(&expr);
+	if (!member || member->name != method) return nullptr;
+	auto* ident = dynamic_cast<const IdentExpr*>(member->object.get());
+	if (!ident) return nullptr;
+	const Symbol* symbol = Current().Lookup(ident->name);
+	return symbol && symbol->isRef ? symbol : nullptr;
+}
+
+// Takes an already checked expression that must name storage.
+// Null narrowing is undone so the declared type is seen.
+bool SemanticAnalyzer::CheckStorage(ExpressionPointer& slot)
+{
+	if (auto* cast = dynamic_cast<CastExpr*>(slot.get()); cast && cast->isImplicit) {
+		ExpressionPointer inner = std::move(cast->expr);
+		slot = std::move(inner);
+	}
+
+	bool storage = false;
+	if (auto* ident = dynamic_cast<IdentExpr*>(slot.get()))
+		storage = ident->symbolId >= 0 && !ident->constant && !ident->function;
+	else if (auto* member = dynamic_cast<MemberExpr*>(slot.get())) {
+		const Type* owner = member->object ? member->object->type : nullptr;
+		storage = !member->constant && member->fieldIndex >= 0 && owner && owner->IsUserType();
+	}
+	else if (auto* index = dynamic_cast<IndexExpr*>(slot.get()))
+		storage = !index->userOperator && index->object && index->object->type
+			&& index->object->type->kind == TypeKind::Array;
+
+	if (!storage)
+		Error(slot->line, slot->column, "a variable, field or array element is needed here, not a value");
+	return storage;
+}
+
+// Same rule as '=': no field of a let Struct or Class variable may be changed from outside.
+bool SemanticAnalyzer::ThroughLetObject(const Expression& place)
+{
+	const Expression* walk = &place;
+	bool throughField = false;
+	while (walk) {
+		if (auto* member = dynamic_cast<const MemberExpr*>(walk)) {
+			throughField = true;
+			walk = member->object.get();
+		}
+		else if (auto* index = dynamic_cast<const IndexExpr*>(walk)) walk = index->object.get();
+		else if (auto* cast = dynamic_cast<const CastExpr*>(walk)) walk = cast->expr.get();
+		else break;
+	}
+	auto* root = dynamic_cast<const IdentExpr*>(walk);
+	if (!throughField || !root) return false;
+
+	const Symbol* owner = Current().Lookup(root->name);
+	const Type* type = owner ? owner->type : nullptr;
+	if (type && type->kind == TypeKind::Nullable) type = type->GetUnderlying();
+	return owner && !owner->isMutable && type && type->IsUserType();
+}
+
+// An element, or a field reached through an element, of an array that 'let' froze.
+bool SemanticAnalyzer::InLetArray(const Expression& place)
+{
+	const Expression* holder = nullptr;
+	if (auto* member = dynamic_cast<const MemberExpr*>(&place))
+		holder = member->object.get();
+	else if (auto* index = dynamic_cast<const IndexExpr*>(&place))
+		holder = index->object.get();
+	return !FrozenArray(holder).empty();
+}
+
+bool SemanticAnalyzer::IsWritablePlace(const Expression& place)
+{
+	if (auto* ident = dynamic_cast<const IdentExpr*>(&place)) {
+		const Symbol* symbol = Current().Lookup(ident->name);
+		return !symbol || symbol->isMutable || symbol->isRef;
+	}
+
+	const Expression* holder = nullptr;
+	if (auto* member = dynamic_cast<const MemberExpr*>(&place)) {
+		const Type* owner = member->object->type;
+		if (!owner->fields[member->fieldIndex].isMutable) return false;
+		holder = member->object.get();
+	}
+	else if (auto* index = dynamic_cast<const IndexExpr*>(&place))
+		holder = index->object.get();
+
+	if (ThroughLetObject(place)) return false;
+
+	return FrozenArray(holder).empty();
+}
+
+void SemanticAnalyzer::CheckRebind(
+	IdentExpr& ref, ExpressionPointer& target, int line, int column, const std::string& op)
+{
+	const Symbol* symbol = Current().Lookup(ref.name);
+	const Type* wanted = symbol->type;
+	const bool global = symbol->kind == SymbolKind::Global;
+	const int id = symbol->id;
+
+	if (!CheckStorage(target)) return;
+
+	const Expression* root = target.get();
+	while (root) {
+		if (auto* member = dynamic_cast<const MemberExpr*>(root)) root = member->object.get();
+		else if (auto* index = dynamic_cast<const IndexExpr*>(root)) root = index->object.get();
+		else if (auto* cast = dynamic_cast<const CastExpr*>(root)) root = cast->expr.get();
+		else break;
+	}
+	auto* rootIdent = dynamic_cast<const IdentExpr*>(root);
+
+	if (!IsWritablePlace(*target)) {
+		Error(line, column, "'" + op + "' can't point reference '" + ref.name
+			+ "' at something immutable; it was declared with 'let'");
+		return;
+	}
+	if (target->type != wanted) {
+		Error(line, column, "reference '" + ref.name + "' is " + wanted->name
+			+ ", but the new target is " + target->type->name);
+		return;
+	}
+	if (global) {
+		const Symbol* owner = rootIdent ? Current().Lookup(rootIdent->name) : nullptr;
+		if (!owner || owner->kind != SymbolKind::Global) {
+			Error(line, column, "global reference '" + ref.name + "' can only point at global data");
+			return;
+		}
+	}
+	mNarrowed.erase(id);
+}
+
+void SemanticAnalyzer::CheckPointAssign(AssignStatement& assign)
+{
+	mInAssignTarget = true;
+	const Type* left = CheckExpr(assign.target);
+	mInAssignTarget = false;
+	const Type* right = CheckExpr(assign.value);
+	if (IsError(left) || IsError(right)) return;
+
+	auto* ident = dynamic_cast<IdentExpr*>(assign.target.get());
+	const Symbol* symbol = ident ? Current().Lookup(ident->name) : nullptr;
+
+	// A user operator:= replaces the reference meaning for the types it accepts.
+	if (!mFunctions.FindByName("operator:=").empty()) {
+		if (left->IsUserType() || right->IsUserType()) {
+			if (const FunctionSymbol* function = FindOperator("operator:=", { left, right })) {
+				if (symbol && symbol->kind == SymbolKind::Variable && !mAssigned.count(symbol->id))
+					Error(assign.line, assign.column,
+						"variable '" + ident->name + "' is used before being assigned a value");
+				if (!IsWritablePlace(*assign.target))
+					Error(assign.line, assign.column,
+						"cannot assign to an immutable value; it was declared with 'let'");
+				if (function->returnType != left)
+					Error(assign.line, assign.column, "operator:= returns " + function->returnType->name
+						+ ", but the left side is " + left->name);
+				Coerce(assign.value, function->params[1]);
+				assign.userOperator = function;
+				if (symbol) mNarrowed.erase(symbol->id);
+				return;
+			}
+		}
+	}
+
+	if (!symbol || !symbol->isRef) {
+		Error(assign.line, assign.column,
+			"':=' points a ref at another variable, and the left side is not a ref; use '=' to copy a value");
+		return;
+	}
+	assign.rebind = true;
+	CheckRebind(*ident, assign.value, assign.line, assign.column, ":=");
+}
+
+const Type* SemanticAnalyzer::CheckIdentity(BinaryExpr& binary, bool viaPointsTo)
+{
+	const bool negated = binary.op == "!=" || binary.op == "!==";
+
+	const Type* left = CheckExpr(binary.left);
+	const Type* right = CheckExpr(binary.right);
+	if (IsError(left) || IsError(right)) return mTypes.Error();
+
+	// pointsTo() always means the target, so it never reaches a user operator===.
+	if (!viaPointsTo && (left->IsUserType() || right->IsUserType())) {
+		if (const FunctionSymbol* function = FindOperator("operator===", { left, right })) {
+			Coerce(binary.left, function->params[0]);
+			Coerce(binary.right, function->params[1]);
+			binary.userOperator = function;
+			binary.negated = negated;
+			return mTypes.Bool();
+		}
+	}
+
+	const bool leftOk = CheckStorage(binary.left);
+	const bool rightOk = CheckStorage(binary.right);
+	if (!leftOk || !rightOk) return mTypes.Error();
+	if (binary.left->type != binary.right->type) {
+		Error(binary.line, binary.column, "'" + binary.op + "' compares variables of one type, but this is "
+			+ binary.left->type->name + " and " + binary.right->type->name);
+		return mTypes.Error();
+	}
+	binary.identity = true;
+	binary.negated = negated;
+	return mTypes.Bool();
 }

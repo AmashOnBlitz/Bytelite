@@ -12,7 +12,7 @@ set(BYTELET_FILE_EXT  ".byt")
 set(BYTELET_CLI_NAME  "bytevite")
 
 project(${BYTELET_LANG_NAME}
-    VERSION 1.1.1
+    VERSION 1.3.0
     LANGUAGES C CXX
 )
 
@@ -983,6 +983,10 @@ bytevite_build_run_test(br_ref_params
     "6\n2\n1\n105\n5\n90\n80\n9\n9\n42\ntrue\nfalse\n7\n8\n8\nz\nz\nfalse\n"
 )
 
+bytevite_build_run_test(br_ref_point
+    "src/tests/build_run/ref_point.byt" 0
+    "1 10\n3 10\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\nfalse\n[1, 2, 30]\ntrue\n20\n7\n33\n101\n7\n1 22\ntrue\ntrue\nfalse\nfalse\ntrue\n8 2\n1 true\ntrue\ntrue\n-1\ntrue\n"
+)
 bytevite_build_run_test(br_ref_isref
     "src/tests/build_run/ref_isref.byt" 0
     "true\nfalse\n50\n51\n7\n99\ntrue\ntrue\nfalse\n5\n5\n40\n20\nfalse\ntrue\n1\n"
@@ -1102,6 +1106,10 @@ bytevite_error_test(err_try_catch_parse
 bytevite_error_test(err_throw_errors
     "src/tests/errors/throw_errors.byt"
     "src/tests/errors/throw_errors.expected")
+
+bytevite_error_test(err_ref_point_errors
+    "src/tests/errors/ref_point_errors.byt"
+    "src/tests/errors/ref_point_errors.expected")
 
 bytevite_error_test(err_ref_errors
     "src/tests/errors/ref_errors.byt"
