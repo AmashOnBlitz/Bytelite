@@ -132,6 +132,9 @@ private:
 		std::vector<int>& whenTrue,
 		std::vector<int>& whenFalse
 	);
+	void CollectWrites(const Statement* stmt, std::set<std::string>& out) const;
+	void CollectWrites(const Expression* expr, std::set<std::string>& out) const;
+	void DropNarrowing(const std::set<std::string>& names);
 	std::set<int> Surviving(const std::set<int>& before) const;
 	void CheckWhile(WhileStatement& stmt);
 	void CheckFor(ForStatement& stmt);

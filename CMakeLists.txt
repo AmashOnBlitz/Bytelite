@@ -520,6 +520,12 @@ add_executable(${BYTELET_CLI_NAME}
     src/stdlib/hybrid/filesystem/filesystem.h
 )
 
+# MSVC 14.52 rejects the Clang headers as C++23: constexpr unique_ptr is instantiated
+# while clang::DiagnosticConsumer is still incomplete. Only Backend.cpp includes them.
+if (MSVC)
+    set_source_files_properties(src/backend/Backend.cpp PROPERTIES COMPILE_OPTIONS "/std:c++20")
+endif()
+
 # ============================================================
 # Windows Executable Icon
 # ============================================================

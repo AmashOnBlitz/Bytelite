@@ -33,6 +33,7 @@
 #include <clang/Lex/PreprocessorOptions.h>
 #include <llvm/Option/ArgList.h>
 #include <lld/Common/Driver.h>
+#include <clang/Basic/Diagnostic.h>
 #include <cstdio>
 #include <cstdlib>
 #ifdef __APPLE__

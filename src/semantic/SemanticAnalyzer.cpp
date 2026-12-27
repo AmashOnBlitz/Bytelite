@@ -1155,6 +1155,7 @@ void SemanticAnalyzer::DeclareMethod(FunctionStatement& function, const Type* ty
 	symbol.returnType = returnType;
 	symbol.decl = &function;
 	symbol.isMethod = true;
+	symbol.isPrivate = function.isPrivate;
 	symbol.owner = type;
 	symbol.line = function.line;
 	symbol.column = function.column;
@@ -1461,7 +1462,7 @@ void SemanticAnalyzer::CheckAssign(AssignStatement& assign)
 		CheckPointAssign(assign);
 		return;
 	}
-	mInAssignTarget = true;
+	mInAssignTarget = assign.op == "=" && dynamic_cast<IdentExpr*>(assign.target.get()) != nullptr;
 	const Type* placeType = CheckExpr(assign.target);
 	mInAssignTarget = false;
 	if (IsError(placeType)) {
@@ -1681,6 +1682,138 @@ void SemanticAnalyzer::CollectNullChecks(
 		whenFalse.push_back(ident->symbolId);
 }
 
+void SemanticAnalyzer::CollectWrites(const Statement* stmt, std::set<std::string>& out) const
+{
+	if (!stmt) return;
+
+	if (auto* s = dynamic_cast<const BlockStatement*>(stmt)) {
+		for (const auto& inner : s->statements) CollectWrites(inner.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const ExprStatement*>(stmt)) {
+		CollectWrites(s->expr.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const VarDeclStatement*>(stmt)) {
+		if (auto* ident = dynamic_cast<const IdentExpr*>(s->init.get()); ident && s->isRef)
+			out.insert(ident->name);
+		CollectWrites(s->init.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const AssignStatement*>(stmt)) {
+		if (auto* ident = dynamic_cast<const IdentExpr*>(s->target.get()))
+			out.insert(ident->name);
+		if (auto* ident = dynamic_cast<const IdentExpr*>(s->value.get()); ident && s->op == ":=")
+			out.insert(ident->name);
+		CollectWrites(s->target.get(), out);
+		CollectWrites(s->value.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const IfStatement*>(stmt)) {
+		CollectWrites(s->condition.get(), out);
+		CollectWrites(s->thenBranch.get(), out);
+		CollectWrites(s->elseBranch.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const WhileStatement*>(stmt)) {
+		CollectWrites(s->condition.get(), out);
+		CollectWrites(s->body.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const ForStatement*>(stmt)) {
+		CollectWrites(s->init.get(), out);
+		CollectWrites(s->condition.get(), out);
+		CollectWrites(s->step.get(), out);
+		CollectWrites(s->body.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const ForRange*>(stmt)) {
+		CollectWrites(s->start.get(), out);
+		CollectWrites(s->end.get(), out);
+		CollectWrites(s->body.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const ReturnStatement*>(stmt)) {
+		CollectWrites(s->value.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const ThrowStatement*>(stmt)) {
+		CollectWrites(s->value.get(), out);
+	}
+	else if (auto* s = dynamic_cast<const TryStatement*>(stmt)) {
+		CollectWrites(s->tryBody.get(), out);
+		for (const CatchClause& clause : s->catches) CollectWrites(clause.body.get(), out);
+		CollectWrites(s->finallyBody.get(), out);
+	}
+}
+
+void SemanticAnalyzer::CollectWrites(const Expression* expr, std::set<std::string>& out) const
+{
+	if (!expr) return;
+
+	if (auto* e = dynamic_cast<const UnaryExpr*>(expr)) {
+		CollectWrites(e->operand.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const BinaryExpr*>(expr)) {
+		CollectWrites(e->left.get(), out);
+		CollectWrites(e->right.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const TernaryExpr*>(expr)) {
+		CollectWrites(e->condition.get(), out);
+		CollectWrites(e->then_expr.get(), out);
+		CollectWrites(e->else_expr.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const NullCoalesceExpr*>(expr)) {
+		CollectWrites(e->left.get(), out);
+		CollectWrites(e->right.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const NullAwareMemberExpr*>(expr)) {
+		CollectWrites(e->object.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const MemberExpr*>(expr)) {
+		CollectWrites(e->object.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const IndexExpr*>(expr)) {
+		CollectWrites(e->object.get(), out);
+		CollectWrites(e->index.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const CastExpr*>(expr)) {
+		CollectWrites(e->expr.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const ArrayExpr*>(expr)) {
+		for (const auto& item : e->elements) CollectWrites(item.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const StructLiteralExpr*>(expr)) {
+		for (const auto& field : e->fields) CollectWrites(field.value.get(), out);
+	}
+	else if (auto* e = dynamic_cast<const InterpolatedExpr*>(expr)) {
+		for (const auto& item : e->exprs) CollectWrites(item.get(), out);
+	}
+	else if (auto* call = dynamic_cast<const CallExpr*>(expr)) {
+		CollectWrites(call->callee.get(), out);
+
+		std::string name;
+		if (auto* ident = dynamic_cast<const IdentExpr*>(call->callee.get())) name = ident->name;
+		else if (auto* member = dynamic_cast<const MemberExpr*>(call->callee.get())) name = member->name;
+
+		for (std::size_t i = 0; i < call->args.size(); i++) {
+			CollectWrites(call->args[i].get(), out);
+			auto* ident = dynamic_cast<const IdentExpr*>(call->args[i].get());
+			if (!ident) continue;
+
+			bool byRef = false;
+			for (const FunctionSymbol* fn : mFunctions.FindByName(name)) {
+				const std::size_t at = i + (fn->isMethod ? 1 : 0);
+				if (at < fn->paramRefs.size() && fn->paramRefs[at]) byRef = true;
+			}
+			if (auto generic = mGenerics.find(name); generic != mGenerics.end()) {
+				for (const FunctionStatement* fn : generic->second)
+					if (i < fn->params.size() && fn->params[i].isRef) byRef = true;
+			}
+			if (byRef) out.insert(ident->name);
+		}
+	}
+}
+
+void SemanticAnalyzer::DropNarrowing(const std::set<std::string>& names)
+{
+	for (const std::string& name : names) {
+		if (const Symbol* symbol = Current().Lookup(name))
+			mNarrowed.erase(symbol->id);
+	}
+}
+
 std::set<int> SemanticAnalyzer::Surviving(const std::set<int>& before) const
 {
 	std::set<int> kept;
@@ -1777,6 +1910,10 @@ void SemanticAnalyzer::CheckIf(IfStatement& stmt)
 
 void SemanticAnalyzer::CheckWhile(WhileStatement& stmt)
 {
+	std::set<std::string> writes;
+	CollectWrites(&stmt, writes);
+	DropNarrowing(writes);
+
 	const Type* condType = CheckExpr(stmt.condition);
 	if (!IsError(condType) && condType != mTypes.Bool())
 		Error(stmt.condition->line, stmt.condition->column,
@@ -1805,6 +1942,12 @@ void SemanticAnalyzer::CheckFor(ForStatement& stmt)
 
 	if (stmt.init) CheckStatement(*stmt.init);
 	auto afterInit = mAssigned;
+
+	std::set<std::string> writes;
+	CollectWrites(stmt.condition.get(), writes);
+	CollectWrites(stmt.step.get(), writes);
+	CollectWrites(stmt.body.get(), writes);
+	DropNarrowing(writes);
 
 	if (stmt.condition) {
 		const Type* condType = CheckExpr(stmt.condition);
@@ -1864,6 +2007,10 @@ void SemanticAnalyzer::CheckForRange(ForRange& stmt)
 
 	Symbol counter{ SymbolKind::Variable, stmt.name, counterType, true,
 					stmt.line, stmt.column, mNextSymbolId++ };
+	std::set<std::string> writes;
+	CollectWrites(stmt.body.get(), writes);
+	DropNarrowing(writes);
+
 	Current().Declare(counter);
 	stmt.symbolId = counter.id;
 	mAssigned.insert(counter.id);
@@ -1941,6 +2088,14 @@ void SemanticAnalyzer::CheckTry(TryStatement& stmt)
         auto afterTryAssigned = mAssigned;
         bool afterTryReachable = mReachable;
 
+        std::set<std::string> writes;
+        CollectWrites(stmt.tryBody.get(), writes);
+        mNarrowed = savedNarrowed;
+        DropNarrowing(writes);
+        savedNarrowed = mNarrowed;
+        for (const CatchClause& clause : stmt.catches)
+                CollectWrites(clause.body.get(), writes);
+
         std::vector<std::pair<std::set<int>, bool>> catchOutcomes;
         bool anyCatchReachable = false;
         for (CatchClause& clause : stmt.catches) {
@@ -1983,21 +2138,21 @@ void SemanticAnalyzer::CheckTry(TryStatement& stmt)
         }
 
         mNarrowed = savedNarrowed;
+        DropNarrowing(writes);
+        savedNarrowed = mNarrowed;
         if (anyCatchReachable) {
-                std::set<int> both;
+                bool first = !afterTryReachable;
+                std::set<int> all = first ? savedAssigned : afterTryAssigned;
                 for (const auto& outcome : catchOutcomes) {
                         if (!outcome.second) continue;
-                        if (afterTryReachable) {
-                                for (int id : outcome.first)
-                                        if (afterTryAssigned.count(id)) both.insert(id);
+                        if (first) {
+                                all = outcome.first;
+                                first = false;
+                                continue;
                         }
+                        std::erase_if(all, [&](int id) { return !outcome.first.count(id); });
                 }
-                mAssigned = afterTryReachable ? both : savedAssigned;
-                for (const auto& outcome : catchOutcomes) {
-                        if (!outcome.second) continue;
-                        if (!afterTryReachable)
-                                mAssigned.insert(outcome.first.begin(), outcome.first.end());
-                }
+                mAssigned = all;
                 mReachable = true;
         }
         else {
@@ -2006,11 +2161,13 @@ void SemanticAnalyzer::CheckTry(TryStatement& stmt)
         }
 
         if (stmt.finallyBody) {
+                auto afterCatches = mAssigned;
                 mReachable = true;
                 mLoopDepth = savedLoopDepth;
                 mAssigned = savedAssigned;
                 mNarrowed = savedNarrowed;
                 CheckStatement(*stmt.finallyBody);
+                mAssigned.insert(afterCatches.begin(), afterCatches.end());
         }
         else {
                 mLoopDepth = savedLoopDepth;
@@ -2282,7 +2439,11 @@ void SemanticAnalyzer::CheckVarDecl(VarDeclStatement& decl, SymbolKind kind)
 			  "'" + decl.name + "' is already declared in this scope (line " + std::to_string(first->line) + ")");
 	}
 	decl.symbolId = symbol.id;
-	mAssigned.insert(symbol.id);
+
+	const bool needsValue = !decl.init
+		&& (type == mTypes.Int() || type == mTypes.Float() || type == mTypes.Bool()
+			|| type == mTypes.String() || type->kind == TypeKind::Enum);
+	if (!needsValue) mAssigned.insert(symbol.id);
 }
 
 const Type* SemanticAnalyzer::CheckExpr(ExpressionPointer& slot, const Type* expected)
@@ -2840,6 +3001,11 @@ const Type* SemanticAnalyzer::CheckCall(CallExpr& call)
 		}
 
 		const FunctionSymbol* function = result.function;
+		if (function->isPrivate && mCurrentType != objType) {
+			Error(call.line, call.column,
+				  "method '" + member->name + "' of '" + objType->name + "' is private");
+			return mTypes.Error();
+		}
 		for (std::size_t i = 0; i < call.args.size(); i++) {
 			if (i + 1 < function->paramRefs.size() && function->paramRefs[i + 1])
 				CheckRefArgument(call, *function, i + 1);
@@ -4299,8 +4465,6 @@ const Symbol* SemanticAnalyzer::RefReceiver(const Expression& expr, const std::s
 	return symbol && symbol->isRef ? symbol : nullptr;
 }
 
-// Takes an already checked expression that must name storage.
-// Null narrowing is undone so the declared type is seen.
 bool SemanticAnalyzer::CheckStorage(ExpressionPointer& slot)
 {
 	if (auto* cast = dynamic_cast<CastExpr*>(slot.get()); cast && cast->isImplicit) {
@@ -4324,7 +4488,6 @@ bool SemanticAnalyzer::CheckStorage(ExpressionPointer& slot)
 	return storage;
 }
 
-// Same rule as '=': no field of a let Struct or Class variable may be changed from outside.
 bool SemanticAnalyzer::ThroughLetObject(const Expression& place)
 {
 	const Expression* walk = &place;
@@ -4347,7 +4510,6 @@ bool SemanticAnalyzer::ThroughLetObject(const Expression& place)
 	return owner && !owner->isMutable && type && type->IsUserType();
 }
 
-// An element, or a field reached through an element, of an array that 'let' froze.
 bool SemanticAnalyzer::InLetArray(const Expression& place)
 {
 	const Expression* holder = nullptr;
@@ -4429,7 +4591,6 @@ void SemanticAnalyzer::CheckPointAssign(AssignStatement& assign)
 	auto* ident = dynamic_cast<IdentExpr*>(assign.target.get());
 	const Symbol* symbol = ident ? Current().Lookup(ident->name) : nullptr;
 
-	// A user operator:= replaces the reference meaning for the types it accepts.
 	if (!mFunctions.FindByName("operator:=").empty()) {
 		if (left->IsUserType() || right->IsUserType()) {
 			if (const FunctionSymbol* function = FindOperator("operator:=", { left, right })) {
@@ -4467,7 +4628,6 @@ const Type* SemanticAnalyzer::CheckIdentity(BinaryExpr& binary, bool viaPointsTo
 	const Type* right = CheckExpr(binary.right);
 	if (IsError(left) || IsError(right)) return mTypes.Error();
 
-	// pointsTo() always means the target, so it never reaches a user operator===.
 	if (!viaPointsTo && (left->IsUserType() || right->IsUserType())) {
 		if (const FunctionSymbol* function = FindOperator("operator===", { left, right })) {
 			Coerce(binary.left, function->params[0]);

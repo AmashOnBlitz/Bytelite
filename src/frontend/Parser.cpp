@@ -1034,14 +1034,17 @@ std::string Parser::ParseType(bool allowVoid)
 		Fail(Current(), "expected a type name");
 	}
 
-	while (Check(TokenType::LBracket)) {
-		Advance();
-		Expect(TokenType::RBracket, "expected ']' in array type");
-		base += "[]";
-	}
-
-	if (MatchAny({ TokenType::QuestionMark })) {
-		base += "?";
+	while (true) {
+		if (MatchAny({ TokenType::LBracket })) {
+			Expect(TokenType::RBracket, "expected ']' in array type");
+			base += "[]";
+		}
+		else if (MatchAny({ TokenType::QuestionMark })) {
+			base += "?";
+		}
+		else {
+			break;
+		}
 	}
 	return base;
 }
@@ -1210,10 +1213,14 @@ bool Parser::IsGenericCallAhead() const
 			names.push_back(i);
 		count++;
 		i++;
-		while (CheckAhead(i, TokenType::LBracket) && CheckAhead(i + 1, TokenType::RBracket))
-			i += 2;
-		if (CheckAhead(i, TokenType::QuestionMark))
-			i++;
+		while (true) {
+			if (CheckAhead(i, TokenType::LBracket) && CheckAhead(i + 1, TokenType::RBracket))
+				i += 2;
+			else if (CheckAhead(i, TokenType::QuestionMark))
+				i++;
+			else
+				break;
+		}
 		if (CheckAhead(i, TokenType::Comma)) {
 			i++;
 			continue;
