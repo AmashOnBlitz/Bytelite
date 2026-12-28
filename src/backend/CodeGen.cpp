@@ -222,6 +222,32 @@ llvm::Value* CodeGen::ArrayDataPtr(llvm::Value* array)
 	);
 }
 
+void CodeGen::FillDefaults(llvm::Value* array, llvm::Value* start, const Type* element, int line, int column)
+{
+	llvm::Type* integer = mBuilder.getInt64Ty();
+	llvm::Type* elementTy = LowerType(element, line, column);
+	llvm::AllocaInst* index = EntryAlloca(integer, "fill.i");
+	mBuilder.CreateStore(start, index);
+
+	llvm::BasicBlock* checkBlock = Block("fill.check");
+	llvm::BasicBlock* bodyBlock = Block("fill.body");
+	llvm::BasicBlock* endBlock = Block("fill.end");
+	mBuilder.CreateBr(checkBlock);
+
+	mBuilder.SetInsertPoint(checkBlock);
+	llvm::Value* i = mBuilder.CreateLoad(integer, index);
+	mBuilder.CreateCondBr(mBuilder.CreateICmpSLT(i, ArrayLength(array)), bodyBlock, endBlock);
+
+	mBuilder.SetInsertPoint(bodyBlock);
+	llvm::Value* value = ZeroValue(element, line, column);
+	llvm::Value* current = mBuilder.CreateLoad(integer, index);
+	mBuilder.CreateStore(value, mBuilder.CreateGEP(elementTy, ArrayDataPtr(array), { current }));
+	mBuilder.CreateStore(mBuilder.CreateAdd(current, mBuilder.getInt64(1)), index);
+	mBuilder.CreateBr(checkBlock);
+
+	mBuilder.SetInsertPoint(endBlock);
+}
+
 llvm::Value* CodeGen::ArrayElementSize(const Type* element, int line, int column)
 {
 	return SizeOf(LowerType(element, line, column));
@@ -277,9 +303,17 @@ llvm::Value* CodeGen::ArrayMethod(
 		return array;
 	}
 	if (name == "resize") {
+		llvm::Value* before = ArrayLength(array);
+		if (elementType->kind == TypeKind::Class || elementType->kind == TypeKind::Function)
+			GuardPanic(mBuilder.CreateICmpSGT(args[0], before),
+				"resize can't create new " + elementType->name + " values; use push", line);
+		StoreLine(line);
 		mBuilder.CreateCall(
 			RuntimeFunction("bl_array_resize", mBuilder.getVoidTy(), { ptr, integer, integer }),
 			{ array, args[0], elemSize });
+		if (elementType->kind == TypeKind::Array || elementType->kind == TypeKind::Struct
+			|| elementType->kind == TypeKind::Nullable || elementType == mTypes.String())
+			FillDefaults(array, before, elementType, line, column);
 		return array;
 	}
 	if (name == "concat") {
@@ -1839,6 +1873,17 @@ llvm::Value* CodeGen::EmitConstruct(const CallExpr& call)
 	);
 	llvm::Value* obj = raw;
 
+	const std::vector<unsigned> fieldMap = mStructFieldIndexMap[call.constructs];
+	for (std::size_t i = 0; i < call.constructs->fields.size(); i++) {
+		const Type* fieldType = call.constructs->fields[i].type;
+		if (fieldType->kind == TypeKind::Class || fieldType->kind == TypeKind::Function)
+			continue;
+		const unsigned index = i < fieldMap.size() ? fieldMap[i] : static_cast<unsigned>(i);
+		mBuilder.CreateStore(
+			ZeroValue(fieldType, call.line, call.column),
+			mBuilder.CreateStructGEP(type, obj, index));
+	}
+
 	if (call.target) {
 		std::vector<llvm::Value*> arguments;
 		arguments.push_back(obj);
@@ -1960,6 +2005,8 @@ llvm::Value* CodeGen::FieldPlace(const MemberExpr& member)
 
 	if (objType->kind == TypeKind::Class) {
 		llvm::Value* classPtr = Expr(*member.object);
+		GuardPanic(mBuilder.CreateIsNull(classPtr),
+			"this " + objType->name + " was never given an object", member.line);
 		if (watched)
 			mTouched.push_back({ objType, classPtr });
 		return mBuilder.CreateStructGEP(type, classPtr, llvmFieldIndex);
@@ -2205,6 +2252,7 @@ llvm::Value* CodeGen::EmitIndirectCall(const CallExpr& call)
 	llvm::FunctionType* type = FunctionTypeFor(call.indirect, call.line, call.column);
 	StoreLine(call.line);
 	SetLoc(call.line, call.column);
+	GuardPanic(mBuilder.CreateIsNull(callee), "this Function was never given a value", call.line);
 
 	std::vector<llvm::Value*> arguments;
 	for (const auto& argument : call.args)
@@ -2464,6 +2512,8 @@ llvm::Value* CodeGen::FieldPlaceForNullAware(const NullAwareMemberExpr& member, 
 	}
 
 	if (actualObjType->kind == TypeKind::Class) {
+		GuardPanic(mBuilder.CreateIsNull(objectVal),
+			"this " + actualObjType->name + " was never given an object", member.line);
 		return mBuilder.CreateStructGEP(type, objectVal, llvmFieldIndex);
 	}
 

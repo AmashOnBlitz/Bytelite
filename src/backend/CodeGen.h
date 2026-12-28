@@ -154,6 +154,7 @@ private:
 	bool IsPlace(const Expression& expr) const;
 	llvm::Value* Place(const Expression& target);
 	llvm::Value* Slot(const IdentExpr& ident);
+	void FillDefaults(llvm::Value* array, llvm::Value* start, const Type* element, int line, int column);
 	void Rebind(const Expression& ref, const Expression& target);
 	llvm::StructType* RefType();
 	bool MayMove(const Expression& target) const;
