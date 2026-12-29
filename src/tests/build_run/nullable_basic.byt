@@ -1,3 +1,9 @@
+Struct Point { var x: Int; var y: Int; }
+Struct Player {
+    var name: String?;
+    var score: Int;
+}
+
 fn main() -> Int {
     // Test nullable variable declaration and default initialization
     var age: Int? = null;
@@ -28,7 +34,6 @@ fn main() -> Int {
     // f should be Int?
     
     // Test null-aware member access
-    Struct Point { var x: Int; var y: Int; }
     var p: Point? = Point(10, 20);
     var px = p?.x;
     if (px != 10) { return 3; }
@@ -49,10 +54,6 @@ fn main() -> Int {
     if (arr.length() != 3) { return 5; }
     
     // Test nullable struct field
-    Struct Player {
-        var name: String?;
-        var score: Int;
-    }
     var player = Player { score: 100 };
     // name should default to null
     

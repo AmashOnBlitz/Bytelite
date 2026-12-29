@@ -1,3 +1,12 @@
+Struct OptionalAll {
+    var a: Int?;
+    var b: String?;
+}
+Struct Mixed {
+    var required: Int;
+    var optional: String?;
+}
+
 Struct Player {
     var name: String;
     var score: Int;
@@ -27,18 +36,10 @@ fn main() -> Int {
     if (p4.nickname != null) { return 8; }
 
     // Test empty initialization for struct with all optional fields
-    Struct OptionalAll {
-        var a: Int?;
-        var b: String?;
-    }
     var o = OptionalAll {};
     // both should be null
 
     // Test mixed required and optional
-    Struct Mixed {
-        var required: Int;
-        var optional: String?;
-    }
     var m1 = Mixed { required: 42 };
     if (m1.required != 42) { return 9; }
 
