@@ -5,6 +5,7 @@
 namespace {
 	struct ParseFailure {};
 	const int MAX_DEPTH = 100;
+	int sValidations = 0;
 	const std::vector<std::vector<TokenType>> LEVELS = {
 	{ TokenType::QuestionQuestion },
 	{ TokenType::KwOr },
@@ -25,7 +26,7 @@ namespace {
 	};
 }
 
-Parser::Parser(const std::vector<Token>& Tokens) : mTokens(Tokens)
+Parser::Parser(const std::vector<Token>& Tokens, std::string file) : mTokens(Tokens), mFile(std::move(file))
 {
 }
 
@@ -484,6 +485,12 @@ StatementPointer Parser::Statement()
 	else if (Check(TokenType::KwImport))
 		Fail(Current(), "imports can only appear at the top level");
 
+	else if (Check(TokenType::KwValidate)) {
+		if (!mInValidate)
+			Fail(Current(), "'validate' can only appear at the top level or inside a 'validate' block");
+		result = ParseValidate();
+	}
+
 	else
 		result = SimpleStatement();
 
@@ -787,6 +794,54 @@ StatementPointer Parser::ParseThrow()
         );
 }
 
+StatementPointer Parser::ParseValidation()
+{
+	const Token kw = Current();
+	mInValidate = true;
+	StatementPointer body = ParseValidate();
+	mInValidate = false;
+
+	auto function = std::make_unique<FunctionStatement>(
+		"validate$" + std::to_string(++sValidations),
+		std::vector<Parameter>{},
+		"Void",
+		std::move(body),
+		false,
+		kw.line,
+		kw.column
+	);
+	function->isValidation = true;
+	return function;
+}
+
+StatementPointer Parser::ParseValidate()
+{
+	const Token kw = Advance();
+	if (Check(TokenType::LBrace))
+		return ParseBlock();
+
+	ExpressionPointer cond = Expression();
+	if (Check(TokenType::Identifier) && Current().lexeme == "expect") {
+		const Token expect = Advance();
+		ExpressionPointer expected = Expression();
+		cond = std::make_unique<BinaryExpr>("==", std::move(cond), std::move(expected), expect.line, expect.column);
+	}
+	ExpectSemicolon("expected ';' after validate");
+
+	auto failure = std::make_unique<ThrowStatement>(
+		std::make_unique<StringExpr>("validate failed at " + mFile + ":" + std::to_string(kw.line), kw.line, kw.column),
+		kw.line,
+		kw.column
+	);
+	return std::make_unique<IfStatement>(
+		std::make_unique<UnaryExpr>("not", std::move(cond), kw.line, kw.column),
+		std::move(failure),
+		nullptr,
+		kw.line,
+		kw.column
+	);
+}
+
 StatementPointer Parser::ParseFunction()
 {
 	bool isNative = false;
@@ -1060,6 +1115,7 @@ std::vector<StatementPointer> Parser::ParseProgram() {
 		const std::size_t startPos = mPos;
 		const int startDepth = mDepth;
 		const int startBlock = mBlockDepth;
+		mInValidate = false;
 		try {
                         if (Check(TokenType::KwFn))
                                 program.push_back(ParseFunction());
@@ -1081,6 +1137,8 @@ std::vector<StatementPointer> Parser::ParseProgram() {
 				program.push_back(ParseTypeDecl());
 			else if (Check(TokenType::KwImport))
 				program.push_back(ParseImport());
+			else if (Check(TokenType::KwValidate))
+				program.push_back(ParseValidation());
 			else if (Check(TokenType::KwLet) || Check(TokenType::KwVar))
 				program.push_back(Declaration());
 			else if (Check(TokenType::KwRef))
@@ -1126,6 +1184,7 @@ void Parser::Synchronize()
 			 Check(TokenType::KwClass) ||
                          Check(TokenType::KwEnum) ||
 			 Check(TokenType::KwImport) ||
+			 Check(TokenType::KwValidate) ||
 			 Check(TokenType::KwPrivate) ||
 			 Check(TokenType::KwRequires) ||
 			 Check(TokenType::KwEnsure) ||

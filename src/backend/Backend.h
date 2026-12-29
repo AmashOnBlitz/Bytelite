@@ -34,6 +34,7 @@ public:
 		bool debug,
 		std::string& error
 	);
+	bool Run(const std::string& program, std::string& error);
 
 private:
 	std::unique_ptr<llvm::TargetMachine> mMachine;

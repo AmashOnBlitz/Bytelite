@@ -33,6 +33,7 @@
 #include <clang/Lex/PreprocessorOptions.h>
 #include <llvm/Option/ArgList.h>
 #include <lld/Common/Driver.h>
+#include <lld/Common/CommonLinkerContext.h>
 #include <clang/Basic/Diagnostic.h>
 #include <cstdio>
 #include <cstdlib>
@@ -634,6 +635,7 @@ namespace {
 			ok = lld::coff::link(argv, llvm::nulls(), lldStream, false, false);
 		else if (flavor == "macho")
 			ok = lld::macho::link(argv, llvm::nulls(), lldStream, false, false);
+		lld::CommonLinkerContext::destroy();
 		if (!ok) {
 			error = "in-process link failed: " + lldOut;
 			if (flavor == "elf")
@@ -697,4 +699,13 @@ bool Backend::Link(
 	bool ok = LinkInProcess(objects, output, triple, debug, error);
 	std::filesystem::remove(shimObj);
 	return ok;
+}
+
+bool Backend::Run(const std::string& program, std::string& error)
+{
+	const std::optional<llvm::StringRef> redirects[] = { llvm::StringRef(""), llvm::StringRef(""), std::nullopt };
+	const int code = llvm::sys::ExecuteAndWait(program, { program }, std::nullopt, redirects, 60, 0, &error);
+	if (code != 0 && error.empty())
+		error = "validation failed";
+	return code == 0;
 }

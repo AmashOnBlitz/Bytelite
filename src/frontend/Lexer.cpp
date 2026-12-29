@@ -28,6 +28,7 @@ static const std::unordered_map<std::string_view, TokenType> KEYWORDS = {
 	{ "continue", TokenType::KwContinue },
 	{ "return",   TokenType::KwReturn },
 	{ "import",   TokenType::KwImport },
+	{ "validate", TokenType::KwValidate },
 	{ "Int",	  TokenType::KwInt },
 	{ "Float",	  TokenType::KwFloat },
 	{ "Bool",     TokenType::KwBool },

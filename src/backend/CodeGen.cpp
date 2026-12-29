@@ -7,11 +7,12 @@
 #include <llvm/IR/DIBuilder.h>
 #include <llvm/Support/raw_ostream.h>
 
-CodeGen::CodeGen(TypeTable& types, DiagnosticList& diags, const std::string& file, bool debug)
+CodeGen::CodeGen(TypeTable& types, DiagnosticList& diags, const std::string& file, bool debug, bool validate)
 	: mTypes(types),
 	mDiags(diags),
 	mFile(file),
 	mDebug(debug),
+	mValidate(validate),
 	mModule(std::make_unique<llvm::Module>("bytevite", mContext)),
 	mBuilder(mContext)
 {
@@ -45,7 +46,8 @@ bool CodeGen::Generate(std::vector<StatementPointer>& program)
 
 		for (auto& statement : program) {
 			auto* function = dynamic_cast<FunctionStatement*>(statement.get());
-			if (function && !function->isNative && function->body && function->typeParams.empty())
+			if (function && !function->isNative && function->body && function->typeParams.empty()
+				&& (mValidate || !function->isValidation))
 				EmitFunction(*function);
 
 			auto* typeDecl = dynamic_cast<TypeDeclStatement*>(statement.get());
@@ -869,7 +871,8 @@ void CodeGen::DeclareProgram(std::vector<StatementPointer>& program)
 		}
 
 		auto* function = dynamic_cast<FunctionStatement*>(statement.get());
-		if (function && !function->isNative && function->body && function->typeParams.empty())
+		if (function && !function->isNative && function->body && function->typeParams.empty()
+			&& (mValidate || !function->isValidation))
 			FunctionFor(*function->symbol, function->line, function->column);
 	}
 }
@@ -1008,7 +1011,7 @@ void CodeGen::EmitEntry(std::vector<StatementPointer>& program)
 		if (function && !function->isNative && function->name == "main")
 			userMain = function;
 	}
-	if (!userMain)
+	if (!userMain && !mValidate)
 		Unsupported(1, 1, "a program without main");
 
 	auto* type = llvm::FunctionType::get(mBuilder.getInt32Ty(), false);
@@ -1020,6 +1023,18 @@ void CodeGen::EmitEntry(std::vector<StatementPointer>& program)
 	);
 	mBuilder.SetInsertPoint(Block("entry"));
 	RuntimeCall("bl_guard_stack", mBuilder.getVoidTy(), {});
+	if (mValidate) {
+		for (auto& statement : program) {
+			auto* function = dynamic_cast<FunctionStatement*>(statement.get());
+			if (!function || !function->isValidation)
+				continue;
+			mBuilder.CreateCall(mGlobalInit);
+			mBuilder.CreateCall(FunctionFor(*function->symbol, function->line, function->column));
+		}
+		mBuilder.CreateRet(mBuilder.getInt32(0));
+		return;
+	}
+
 	mBuilder.CreateCall(mGlobalInit);
 
 	llvm::Function* target = FunctionFor(*userMain->symbol, userMain->line, userMain->column);

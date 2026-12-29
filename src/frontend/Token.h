@@ -70,6 +70,7 @@ enum class TokenType {
 	KwContinue,
 	KwReturn,
 	KwImport,
+	KwValidate,
 
 	KwInt,
 	KwFloat,
@@ -187,6 +188,7 @@ inline const char* TokenTypeName(TokenType type) {
 	case TokenType::KwContinue:      return "KwContinue";
 	case TokenType::KwReturn:        return "KwReturn";
 	case TokenType::KwImport:        return "KwImport";
+	case TokenType::KwValidate:      return "KwValidate";
 
 	case TokenType::KwInt:           return "KwInt";
 	case TokenType::KwFloat:         return "KwFloat";

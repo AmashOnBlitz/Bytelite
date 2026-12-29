@@ -692,6 +692,7 @@ public:
 	StatementPointer body;
 	bool isNative;
 	bool isPrivate = false;
+	bool isValidation = false;
 	int selfId = -1;
 	const FunctionSymbol* symbol = nullptr;
 	FunctionStatement(

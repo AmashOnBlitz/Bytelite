@@ -16,7 +16,7 @@ struct ParseError
 
 class Parser {
 public:
-	Parser(const std::vector<Token>& Tokens);
+	Parser(const std::vector<Token>& Tokens, std::string file = "");
 	ExpressionPointer ParseExpression();
 	std::vector<StatementPointer> ParseProgram();
 	const std::vector<ParseError>& Errors();
@@ -69,6 +69,8 @@ private:
         StatementPointer ParseEnumDecl();
         long long ParseEnumValue();
 	StatementPointer ParseImport();
+	StatementPointer ParseValidation();
+	StatementPointer ParseValidate();
 	std::string ParseOperatorName();
 	std::string ParseType(bool allowVoid);
 	std::string ParseFunctionType();
@@ -82,6 +84,8 @@ private:
 	int  mBlockDepth = 0;
 	std::vector<ParseError> mErrors;
 	bool mPanic = false;
+	std::string mFile;
+	bool mInValidate = false;
 };
 
 #endif // !PARSER_H

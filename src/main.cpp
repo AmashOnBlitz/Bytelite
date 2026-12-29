@@ -13,6 +13,7 @@
 #include "SelfTest.h"
 #include <memory>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 #include "runtime/NativeRegistry.h"
 #include "semantic/FunctionTable.h"
@@ -221,7 +222,7 @@ namespace {
 		if (diags.HasErrors())
 			return false;
 
-		Parser parser(tokens);
+		Parser parser(tokens, std::filesystem::path(path).filename().string());
 		out = parser.ParseProgram();
 		for (const auto& err : parser.Errors()) {
 			diags.Add(Stage::Parser, path, err.line, err.column, err.msg);
@@ -543,6 +544,77 @@ bool RunFrontend(
 }
 
 [[nodiscard]]
+int RunValidations(
+	const std::string& path,
+	const std::string& source,
+	TypeTable& types,
+	NativeRegistry& natives,
+	std::vector<StatementPointer>& program)
+{
+	bool found = false;
+	for (const auto& statement : program) {
+		auto* function = dynamic_cast<const FunctionStatement*>(statement.get());
+		if (function && function->isValidation)
+			found = true;
+	}
+	if (!found)
+		return EXITOK;
+
+	DiagnosticList diags;
+	CodeGen codegen(types, diags, path, false, true);
+	if (!codegen.Generate(program)) {
+		diags.Print(std::cerr, source);
+		return EXITDATAERR;
+	}
+	std::unique_ptr<llvm::Module> module = codegen.TakeModule();
+
+	Backend backend;
+	std::string error;
+	if (!backend.Initialize(*module, error)) {
+		std::cerr << "error: " << error << "\n";
+		return EXITSOFTWARE;
+	}
+	backend.Optimize(*module, OptLevel::O0);
+
+	std::string shim;
+	if (!GenerateShim(*module, natives, types, shim, error)) {
+		std::cerr << "error: " << error << "\n";
+		return EXITSOFTWARE;
+	}
+
+#ifdef _WIN32
+	const char* suffix = "exe";
+#else
+	const char* suffix = "out";
+#endif
+	llvm::SmallString<256> temp;
+	if (std::error_code failed = llvm::sys::fs::createTemporaryFile("bytevite-validate", suffix, temp)) {
+		std::cerr << "error: cannot create a temporary file: " << failed.message() << "\n";
+		return EXITSOFTWARE;
+	}
+	const std::string output = temp.str().str();
+	const std::string object = output + ".o";
+
+	const bool linked = backend.EmitObject(*module, object, error)
+		&& backend.Link(object, shim, output, false, error);
+	const bool passed = linked && backend.Run(output, error);
+
+	std::error_code ignored;
+	std::filesystem::remove(object, ignored);
+	std::filesystem::remove(output, ignored);
+
+	if (!linked) {
+		std::cerr << "error: " << error << "\n";
+		return EXITSOFTWARE;
+	}
+	if (!passed) {
+		std::cerr << "error: " << error << "\n";
+		return EXITDATAERR;
+	}
+	return EXITOK;
+}
+
+[[nodiscard]]
 int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 {
 	BuildOptions options;
@@ -595,6 +667,10 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	if (!diags.Items().empty())
 		diags.Print(std::cerr, source);
 	std::unique_ptr<llvm::Module> module = codegen.TakeModule();
+
+	const int validated = RunValidations(path, source, types, natives, program);
+	if (validated != EXITOK)
+		return validated;
 
 	Backend backend;
 	std::string error;

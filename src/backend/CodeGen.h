@@ -19,7 +19,7 @@
 
 class CodeGen {
 public:
-	CodeGen(TypeTable& types, DiagnosticList& diags, const std::string& file, bool debug);
+	CodeGen(TypeTable& types, DiagnosticList& diags, const std::string& file, bool debug, bool validate = false);
 
 	bool Generate(std::vector<StatementPointer>& program);
 	std::unique_ptr<llvm::Module> TakeModule();
@@ -199,6 +199,7 @@ private:
 	DiagnosticList& mDiags;
 	std::string mFile;
 	bool mDebug;
+	bool mValidate;
 	llvm::LLVMContext mContext;
 	std::unique_ptr<llvm::Module> mModule;
 	llvm::IRBuilder<> mBuilder;
