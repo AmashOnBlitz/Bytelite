@@ -108,19 +108,36 @@ namespace bytevite::prelude {
         bool negative = false;
         bool decimalFound = false;
 
-        for (char c : s) {
+        auto isDigit = [&](std::size_t at) {
+            return at < s.size() && s[at] >= '0' && s[at] <= '9';
+        };
+
+        for (std::size_t i = 0; i < s.size(); i++) {
+            const char c = s[i];
             if (c == '-' && !foundDigit && extracted.empty()) {
                 negative = true;
                 continue;
             }
 
-            if (c >= '0' && c <= '9') {
+            if (isDigit(i)) {
                 extracted += c;
                 foundDigit = true;
             }
             else if (c == '.' && !decimalFound) {
                 extracted += '.';
                 decimalFound = true;
+            }
+            else if ((c == 'e' || c == 'E') && foundDigit
+                && (isDigit(i - 1) || s[i - 1] == '.')) {
+                std::size_t at = i + 1;
+                const bool sign = at < s.size() && (s[at] == '+' || s[at] == '-');
+                if (sign) at++;
+                if (!isDigit(at))
+                    continue;
+                extracted += 'e';
+                if (sign) extracted += s[i + 1];
+                while (isDigit(at)) extracted += s[at++];
+                break;
             }
         }
 

@@ -90,8 +90,8 @@ namespace {
 			<< "COMMANDS\n"
 			<< "  build <file" << FILEEXTENSION << ">  Compile to native executable\n"
 			<< "  --gen-stdlib [dir]        Write the stdlib .byt declaration files (default: ./stdlib)\n"
-			<< "  --version                 Print version information\n"
-			<< "  --help                    Display this help message\n"
+			<< "  --version, -v             Print version information\n"
+			<< "  --help, -h                Display this help message\n"
 			<< '\n'
 			<< "BUILD OPTIONS\n"
 			<< "  -o <path>                 Specify output executable path\n"
@@ -101,6 +101,13 @@ namespace {
 			<< "  -O3                       Aggressive optimizations\n"
 			<< "  -g                        Generate debug information\n"
 			<< "  --emit-ir                 Emit LLVM IR instead of executable\n"
+			<< '\n'
+			<< "DEVELOPER TOOLS\n"
+			<< "  build <file.byt> --tokens  Dump the lexer tokens\n"
+			<< "  build <file.byt> --ast     Dump the parsed AST\n"
+			<< "  --expr \"<expression>\"      Parse and print one expression's AST\n"
+			<< "  --types <Type>...          Look up type names\n"
+			<< "  --selftest                 Run the built-in self-tests\n"
 			<< '\n'
 			<< "IMPORTS\n"
 			<< "  import \"math\";             Built-in or installed standard library\n"
@@ -728,6 +735,6 @@ int main(int argc, char* argv[]) {
 	if (arg == "build") {
 		return BuildProgram(path, argc, argv, iCmd);
 	}
-	std::cerr << "error: running scripts is not implemented yet (got '" << arg << ")\n";
+	std::cerr << "error: running scripts is not implemented yet (got '" << arg << "')\n";
 	return EXITUSAGE;
 }
