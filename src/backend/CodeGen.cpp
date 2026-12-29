@@ -1019,6 +1019,7 @@ void CodeGen::EmitEntry(std::vector<StatementPointer>& program)
 		mModule.get()
 	);
 	mBuilder.SetInsertPoint(Block("entry"));
+	RuntimeCall("bl_guard_stack", mBuilder.getVoidTy(), {});
 	mBuilder.CreateCall(mGlobalInit);
 
 	llvm::Function* target = FunctionFor(*userMain->symbol, userMain->line, userMain->column);

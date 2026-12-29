@@ -613,6 +613,8 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 #else
 		derived.replace_extension("");
 #endif
+		if (derived == std::filesystem::path(path))
+			derived += ".out";
 		options.output = derived.string();
 	}
 #ifdef _WIN32
@@ -620,6 +622,13 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		options.output += ".exe";
 	}
 #endif
+
+	std::error_code ignored;
+	if (std::filesystem::equivalent(options.output, path, ignored)
+		|| std::filesystem::path(options.output).extension() == FILEEXTENSION) {
+		std::cerr << "error: '-o " << options.output << "' would overwrite a source file; choose another name\n";
+		return EXITUSAGE;
+	}
 
 	std::string shim;
 	if (!GenerateShim(*module, natives, types, shim, error)) {

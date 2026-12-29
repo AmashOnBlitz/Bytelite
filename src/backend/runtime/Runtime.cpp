@@ -3,6 +3,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -10,8 +11,48 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <signal.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 namespace {
+
+	const char STACK_MESSAGE[] = "runtime error: stack overflow (recursion too deep)\n";
+
+#ifdef _WIN32
+	LONG CALLBACK OnStackOverflow(EXCEPTION_POINTERS* info)
+	{
+		if (info->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW)
+			return EXCEPTION_CONTINUE_SEARCH;
+		std::fflush(stdout);
+		DWORD written = 0;
+		WriteFile(GetStdHandle(STD_ERROR_HANDLE), STACK_MESSAGE, sizeof(STACK_MESSAGE) - 1, &written, nullptr);
+		ExitProcess(70);
+	}
+#else
+	char* gStackLow = nullptr;
+
+	void OnSegfault(int number, siginfo_t* info, void*)
+	{
+		const char* at = static_cast<const char*>(info->si_addr);
+		const long long reach = 1024 * 1024;
+		if (at > gStackLow - reach && at < gStackLow + reach) {
+			std::fflush(stdout);
+			const ssize_t ignored = write(2, STACK_MESSAGE, sizeof(STACK_MESSAGE) - 1);
+			(void)ignored;
+			_exit(70);
+		}
+		signal(number, SIG_DFL);
+	}
+#endif
 
 	std::string_view View(const BlString* text) {
 		return std::string_view(text->data, static_cast<std::size_t>(text->length));
@@ -87,6 +128,35 @@ extern "C" {
 	[[noreturn]] void bl_native_panic(const char* message)
 	{
 		bl_panic(message, bl_line);
+	}
+
+	void bl_guard_stack()
+	{
+#ifdef _WIN32
+		ULONG reserve = 64 * 1024;
+		SetThreadStackGuarantee(&reserve);
+		AddVectoredExceptionHandler(1, OnStackOverflow);
+#else
+		rlimit limit{};
+		if (getrlimit(RLIMIT_STACK, &limit) != 0 || limit.rlim_cur == RLIM_INFINITY)
+			return;
+		char here = 0;
+		gStackLow = &here - limit.rlim_cur;
+
+		static char spare[64 * 1024];
+		stack_t stack{};
+		stack.ss_sp = spare;
+		stack.ss_size = sizeof(spare);
+		sigaltstack(&stack, nullptr);
+
+		struct sigaction action {};
+		action.sa_sigaction = OnSegfault;
+		action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+		sigaction(SIGSEGV, &action, nullptr);
+#ifdef __APPLE__
+		sigaction(SIGBUS, &action, nullptr);
+#endif
+#endif
 	}
 
 	void* bl_alloc(long long bytes)
