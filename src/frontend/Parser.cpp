@@ -992,7 +992,7 @@ std::string Parser::ParseFunctionType()
 	std::string text = "Function(";
 	if (!Check(TokenType::RParen)) {
 		do {
-			const Token pname = Expect(TokenType::Identifier, "expected a parameter name in the Function type");
+			Expect(TokenType::Identifier, "expected a parameter name in the Function type");
 			Expect(TokenType::Colon, "expected ':' after the parameter name in the Function type");
 			std::string ptype = ParseType(false);
 			if (text != "Function(") text += ", ";

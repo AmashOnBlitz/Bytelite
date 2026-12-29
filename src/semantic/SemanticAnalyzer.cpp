@@ -2075,7 +2075,6 @@ void SemanticAnalyzer::CheckReturn(ReturnStatement& stmt)
 
 void SemanticAnalyzer::CheckTry(TryStatement& stmt)
 {
-        bool savedReachable = mReachable;
         auto savedAssigned = mAssigned;
         auto savedNarrowed = mNarrowed;
         int savedLoopDepth = mLoopDepth;
@@ -3699,8 +3698,8 @@ bool SemanticAnalyzer::TextConverter(const Type* type, const FunctionSymbol*& co
 	if (!type->IsUserType())
 		return false;
 
-		if (HasMessageField(type))
-				return true;
+	if (HasMessageField(type))
+		return true;
 
 	std::vector<const FunctionSymbol*> pool = VisibleFunctions("toString", "");
 	ResolveResult result = ResolveCall(pool, { type });

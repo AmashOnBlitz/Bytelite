@@ -258,6 +258,10 @@ message(STATUS "LLD executable: ${BYTELET_LLD_EXECUTABLE}")
 message(STATUS "LLD linker: ${BYTELET_LLD_LINK_EXECUTABLE}")
 
 # LLD as static component libraries
+if (NOT LLD_DIR AND EXISTS "${LLVM_DIR}/../lld/LLDConfig.cmake")
+    get_filename_component(_bytelet_lld_dir "${LLVM_DIR}/../lld" ABSOLUTE)
+    set(LLD_DIR "${_bytelet_lld_dir}" CACHE PATH "LLD CMake package directory" FORCE)
+endif()
 find_package(LLD REQUIRED CONFIG)
 message(STATUS "LLD package: ${LLD_PACKAGE_VERSION} (dir=${LLD_DIR})")
 

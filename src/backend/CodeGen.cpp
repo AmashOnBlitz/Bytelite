@@ -1740,7 +1740,7 @@ llvm::Value* CodeGen::Expr(const Expression& expr)
 		return mBuilder.getInt1(flag->value);
 	}
 
-	if (auto* nullExpr = dynamic_cast<const NullExpr*>(&expr)) {
+	if (dynamic_cast<const NullExpr*>(&expr)) {
 		return mBuilder.getInt8(0);
 	}
 
@@ -1998,7 +1998,7 @@ llvm::Value* CodeGen::FieldPlace(const MemberExpr& member)
 
 	unsigned llvmFieldIndex = member.fieldIndex;
 	auto mapIt = mStructFieldIndexMap.find(objType);
-	if (mapIt != mStructFieldIndexMap.end() && member.fieldIndex < mapIt->second.size()) {
+	if (mapIt != mStructFieldIndexMap.end() && member.fieldIndex < static_cast<int>(mapIt->second.size())) {
 		llvmFieldIndex = mapIt->second[member.fieldIndex];
 	}
 
@@ -2508,7 +2508,7 @@ llvm::Value* CodeGen::FieldPlaceForNullAware(const NullAwareMemberExpr& member, 
 
 	unsigned llvmFieldIndex = member.fieldIndex;
 	auto mapIt = mStructFieldIndexMap.find(actualObjType);
-	if (mapIt != mStructFieldIndexMap.end() && member.fieldIndex < mapIt->second.size()) {
+	if (mapIt != mStructFieldIndexMap.end() && member.fieldIndex < static_cast<int>(mapIt->second.size())) {
 		llvmFieldIndex = mapIt->second[member.fieldIndex];
 	}
 

@@ -17,8 +17,8 @@ using ExpressionPointer = std::unique_ptr<Expression>;
 using StatementPointer = std::unique_ptr<Statement>;
 using TypeBindings = std::map<std::string, std::string>;
 #define OVERRIDE__TO_STRING__FUNCTION std::string ToString() const override
-#define OVERRIDE__CLONE__EXPR ExpressionPointer Clone(const TypeBindings& bindings) const override
-#define OVERRIDE__CLONE__STMT StatementPointer Clone(const TypeBindings& bindings) const override
+#define OVERRIDE__CLONE__EXPR ExpressionPointer Clone([[maybe_unused]] const TypeBindings& bindings) const override
+#define OVERRIDE__CLONE__STMT StatementPointer Clone([[maybe_unused]] const TypeBindings& bindings) const override
 
 inline std::string SubstituteType(const std::string& type, const TypeBindings& bindings)
 {
