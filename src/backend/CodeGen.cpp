@@ -1029,6 +1029,7 @@ void CodeGen::EmitEntry(std::vector<StatementPointer>& program)
 			if (!function || !function->isValidation)
 				continue;
 			mBuilder.CreateCall(mGlobalInit);
+			RuntimeCall("bl_validate", mBuilder.getVoidTy(), { StringConstant(function->location) });
 			mBuilder.CreateCall(FunctionFor(*function->symbol, function->line, function->column));
 		}
 		mBuilder.CreateRet(mBuilder.getInt32(0));

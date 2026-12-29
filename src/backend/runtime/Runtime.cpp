@@ -1,7 +1,9 @@
 #include "Runtime.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -67,6 +70,22 @@ namespace {
 		return view;
 	}
 
+	std::atomic<const BlString*> gValidation = nullptr;
+
+	void ReportValidation(std::string_view message)
+	{
+		const BlString* location = gValidation;
+		if (location && !message.starts_with("validate failed"))
+			std::cerr << "in validate at " << View(location) << "\n";
+	}
+
+	void WatchValidations()
+	{
+		std::this_thread::sleep_for(std::chrono::seconds(55));
+		std::cerr << "validate timed out at " << View(gValidation) << "\n";
+		std::_Exit(70);
+	}
+
 	BlString* FromView(std::string_view view) {
 		return MakeString(std::string(view));
 	}
@@ -101,6 +120,7 @@ namespace {
 				bl_active_exception = &gException;
 				if (gFrameCount == 0) {
 						std::cerr << "uncaught exception: " << View(error->message) << "\n";
+						ReportValidation(View(error->message));
 						std::exit(70);
 				}
 				longjmp(gFrames[gFrameCount - 1].buffer, 1);
@@ -117,6 +137,7 @@ extern "C" {
 				if (gFrameCount == 0) {
 		std::cout.flush();
 		std::cerr << "runtime error: " << message << " (line " << line << ")\n";
+		ReportValidation(message);
 		std::exit(70);
 	}
 
@@ -128,6 +149,12 @@ extern "C" {
 	[[noreturn]] void bl_native_panic(const char* message)
 	{
 		bl_panic(message, bl_line);
+	}
+
+	void bl_validate(const BlString* location)
+	{
+		if (!gValidation.exchange(location))
+			std::thread(WatchValidations).detach();
 	}
 
 	void bl_guard_stack()
@@ -551,6 +578,7 @@ extern "C" {
 								std::cerr << "uncaught exception: " << View(gActive->error->message) << "\n";
 						else
 				std::cerr << "uncaught exception\n";
+			ReportValidation(gActive ? View(gActive->error->message) : std::string_view());
 			std::exit(70);
 		}
 		longjmp(gFrames[gFrameCount - 1].buffer, 1);

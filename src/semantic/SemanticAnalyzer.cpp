@@ -2652,7 +2652,8 @@ const Type* SemanticAnalyzer::CheckUnary(UnaryExpr& unary)
 
 	if (unary.op == "not") {
 		if (operand == mTypes.Bool()) return mTypes.Bool();
-		Error(unary.line, unary.column, "'not' needs a Bool, but this is " + operand->name);
+		const std::string subject = unary.isValidation ? "validate needs a true/false check" : "'not' needs a Bool";
+		Error(unary.line, unary.column, subject + ", but this is " + operand->name);
 		return mTypes.Error();
 	}
 

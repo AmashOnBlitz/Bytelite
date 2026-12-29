@@ -811,6 +811,7 @@ StatementPointer Parser::ParseValidation()
 		kw.column
 	);
 	function->isValidation = true;
+	function->location = mFile + ":" + std::to_string(kw.line);
 	return function;
 }
 
@@ -833,8 +834,10 @@ StatementPointer Parser::ParseValidate()
 		kw.line,
 		kw.column
 	);
+	auto check = std::make_unique<UnaryExpr>("not", std::move(cond), kw.line, kw.column);
+	check->isValidation = true;
 	return std::make_unique<IfStatement>(
-		std::make_unique<UnaryExpr>("not", std::move(cond), kw.line, kw.column),
+		std::move(check),
 		std::move(failure),
 		nullptr,
 		kw.line,

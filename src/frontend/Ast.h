@@ -271,6 +271,7 @@ public:
 	std::string op;
 	ExpressionPointer operand;
 	const FunctionSymbol* userOperator = nullptr;
+	bool isValidation = false;
 	UnaryExpr(std::string o, ExpressionPointer e, int l, int c) :
 		Expression(l, c), op(std::move(o)), operand(std::move(e)) {
 
@@ -693,6 +694,7 @@ public:
 	bool isNative;
 	bool isPrivate = false;
 	bool isValidation = false;
+	std::string location;
 	int selfId = -1;
 	const FunctionSymbol* symbol = nullptr;
 	FunctionStatement(

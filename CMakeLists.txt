@@ -492,6 +492,7 @@ add_executable(${BYTELET_CLI_NAME}
     src/semantic/SemanticAnalyzer.h
     src/semantic/SemanticAnalyzer.cpp
     src/diagnostics/Diagnostic.h
+    src/diagnostics/Profiling.h
     src/diagnostics/Diagnostic.cpp
     src/runtime/Value.h
     src/runtime/NativeRegistry.h

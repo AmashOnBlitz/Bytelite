@@ -37,6 +37,7 @@
 #include <clang/Basic/Diagnostic.h>
 #include <cstdio>
 #include <cstdlib>
+#include "../diagnostics/Profiling.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <limits.h>
@@ -690,13 +691,20 @@ bool Backend::Link(
 	const std::string triple = llvm::sys::getDefaultTargetTriple();
 
 	const std::filesystem::path shimObj = output + ".shim.o";
-	if (!CompileShimInProcess(shim, includeRoot, resourceDir, triple, debug, shimObj, error)) {
-		std::filesystem::remove(shimObj);
-		return false;
+	{
+		BYTEVITE_PROFILE_SCOPE("shim-compile");
+		if (!CompileShimInProcess(shim, includeRoot, resourceDir, triple, debug, shimObj, error)) {
+			std::filesystem::remove(shimObj);
+			return false;
+		}
 	}
 
 	std::vector<std::string> objects = { object, shimObj.string(), runtimeLib.string() };
-	bool ok = LinkInProcess(objects, output, triple, debug, error);
+	bool ok;
+	{
+		BYTEVITE_PROFILE_SCOPE("link");
+		ok = LinkInProcess(objects, output, triple, debug, error);
+	}
 	std::filesystem::remove(shimObj);
 	return ok;
 }

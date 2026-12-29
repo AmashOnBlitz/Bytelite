@@ -10,6 +10,7 @@
 #include "frontend/Parser.h"
 #include "semantic/TypeTable.h"
 #include "diagnostics/Diagnostic.h"
+#include "diagnostics/Profiling.h"
 #include "SelfTest.h"
 #include <memory>
 #include <llvm/IR/Module.h>
@@ -637,6 +638,9 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		else if (option == "-g") {
 			options.debug = true;
 		}
+		else if (option == "--profile") {
+			bytevite::profile::Enabled() = true;
+		}
 		else {
 			std::cerr << "error: unknown build option '" << option << "'\n";
 			return EXITUSAGE;
@@ -654,23 +658,32 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	NativeRegistry natives;
 	FunctionTable functions;
 	std::vector<StatementPointer> program;
-	if (!RunFrontend(path, source, types, natives, functions, diags, program)) {
-		diags.Print(std::cerr, source);
-		return EXITDATAERR;
+	{
+		BYTEVITE_PROFILE_SCOPE("frontend");
+		if (!RunFrontend(path, source, types, natives, functions, diags, program)) {
+			diags.Print(std::cerr, source);
+			return EXITDATAERR;
+		}
 	}
 
 	CodeGen codegen(types, diags, path, options.debug);
-	if (!codegen.Generate(program)) {
-		diags.Print(std::cerr, source);
-		return EXITDATAERR;
+	{
+		BYTEVITE_PROFILE_SCOPE("codegen");
+		if (!codegen.Generate(program)) {
+			diags.Print(std::cerr, source);
+			return EXITDATAERR;
+		}
+		if (!diags.Items().empty())
+			diags.Print(std::cerr, source);
 	}
-	if (!diags.Items().empty())
-		diags.Print(std::cerr, source);
 	std::unique_ptr<llvm::Module> module = codegen.TakeModule();
 
-	const int validated = RunValidations(path, source, types, natives, program);
-	if (validated != EXITOK)
-		return validated;
+	{
+		BYTEVITE_PROFILE_SCOPE("validate");
+		const int validated = RunValidations(path, source, types, natives, program);
+		if (validated != EXITOK)
+			return validated;
+	}
 
 	Backend backend;
 	std::string error;
@@ -682,7 +695,10 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	OptLevel level = options.level;
 	if (!options.levelGiven && options.emitIr)
 		level = OptLevel::O0;
-	backend.Optimize(*module, level);
+	{
+		BYTEVITE_PROFILE_SCOPE("optimize");
+		backend.Optimize(*module, level);
+	}
 
 	if (options.emitIr) {
 		module->print(llvm::outs(), nullptr);
@@ -714,15 +730,21 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	}
 
 	std::string shim;
-	if (!GenerateShim(*module, natives, types, shim, error)) {
-		std::cerr << "error: " << error << "\n";
-		return EXITSOFTWARE;
+	{
+		BYTEVITE_PROFILE_SCOPE("shim-generate");
+		if (!GenerateShim(*module, natives, types, shim, error)) {
+			std::cerr << "error: " << error << "\n";
+			return EXITSOFTWARE;
+		}
 	}
 
 	const std::string object = options.output + ".o";
-	if (!backend.EmitObject(*module, object, error)) {
-		std::cerr << "error: " << error << "\n";
-		return EXITSOFTWARE;
+	{
+		BYTEVITE_PROFILE_SCOPE("emit-object");
+		if (!backend.EmitObject(*module, object, error)) {
+			std::cerr << "error: " << error << "\n";
+			return EXITSOFTWARE;
+		}
 	}
 
 	const bool linked = backend.Link(object, shim, options.output, options.debug, error);
@@ -731,6 +753,7 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		std::cerr << "error: " << error << "\n";
 		return EXITSOFTWARE;
 	}
+	bytevite::profile::Report(std::cerr);
 	return EXITOK;
 }
 
@@ -748,6 +771,7 @@ int ShowWelcome() {
 #endif
 
 int main(int argc, char* argv[]) {
+	bytevite::profile::EnableFromEnvironment();
 #ifdef _WIN32
 	if (argc < 2 && bytevite::welcome::IsStandaloneLaunch()) {
 		FreeConsole();

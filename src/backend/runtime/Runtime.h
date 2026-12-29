@@ -40,6 +40,7 @@ extern "C" {
 	[[noreturn]] void bl_native_panic(const char* message);
 	void* bl_alloc(long long bytes);
 	void bl_guard_stack();
+	void bl_validate(const BlString* location);
 
 	void* bl_push_jump();
 	void bl_pop_frames(long long count);
