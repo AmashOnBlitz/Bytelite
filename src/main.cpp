@@ -10,6 +10,7 @@
 #include <vector>
 #include <set>
 #include <thread>
+#include <atomic>
 #include "frontend/Parser.h"
 #include "semantic/TypeTable.h"
 #include "diagnostics/Diagnostic.h"
@@ -223,28 +224,6 @@ namespace {
 		return ResolveHybridPath(importPath);
 	}
 
-	bool ParseFile(
-		const std::string& path,
-		const std::string& source,
-		DiagnosticList& diags,
-		std::vector<StatementPointer>& out)
-	{
-		Lexer lexer(source);
-		std::vector<Token> tokens = lexer.Tokenize();
-		for (const auto& err : lexer.errors()) {
-			diags.Add(Stage::Lexer, path, err.line, err.column, err.msg);
-		}
-		if (diags.HasErrors())
-			return false;
-
-		Parser parser(tokens, std::filesystem::path(path).filename().string());
-		out = parser.ParseProgram();
-		for (const auto& err : parser.Errors()) {
-			diags.Add(Stage::Parser, path, err.line, err.column, err.msg);
-		}
-		return !diags.HasErrors();
-	}
-
 	void RejectMain(
 		const std::vector<StatementPointer>& statements,
 		const std::string& filePath,
@@ -262,27 +241,158 @@ namespace {
 		}
 	}
 
-	void LoadModule(
-		const std::string& filePath,
+	struct ParsedModule {
+		std::vector<StatementPointer> statements;
+		bool ok = false;
+		bool unreadable = false;
+	};
+
+	std::vector<std::string> ImportTargets(
+		const std::vector<StatementPointer>& statements,
+		NativeRegistry& natives,
+		const std::string& baseDir)
+	{
+		std::vector<std::string> targets;
+		for (const auto& stmt : statements) {
+			auto* imp = dynamic_cast<const ImportStatement*>(stmt.get());
+			if (!imp || imp->isCpp)
+				continue;
+			if (IsNativeLibrary(natives, imp->path))
+				continue;
+			std::filesystem::path importPath(imp->path);
+			std::string resolved;
+			if (importPath.extension() == ".byt")
+				resolved = ResolveModulePath(imp->path, baseDir);
+			else
+				resolved = ResolveStdLibPath(imp->path);
+			if (resolved.empty())
+				continue;
+			targets.push_back(std::filesystem::weakly_canonical(resolved).string());
+		}
+		return targets;
+	}
+
+	void ParseModuleFile(
+		const std::string& path,
 		const std::string& source,
+		DiagnosticList& diags,
+		ParsedModule& out)
+	{
+		diags.AddSource(path, source);
+
+		Lexer lexer(source);
+		std::vector<Token> tokens = lexer.Tokenize();
+		const std::size_t lexErrors = lexer.errors().size();
+		for (const auto& err : lexer.errors()) {
+			diags.Add(Stage::Lexer, path, err.line, err.column, err.msg);
+		}
+
+		Parser parser(tokens, std::filesystem::path(path).filename().string());
+		out.statements = parser.ParseProgram();
+		const std::size_t parseErrors = parser.Errors().size();
+		for (const auto& err : parser.Errors()) {
+			diags.Add(Stage::Parser, path, err.line, err.column, err.msg);
+		}
+
+		out.ok = lexErrors == 0 && parseErrors == 0;
+	}
+
+	void DiscoverModules(
+		const std::string& entryPath,
+		const std::string& entrySource,
 		NativeRegistry& natives,
 		DiagnosticList& diags,
-		std::vector<StatementPointer>& program,
-		std::set<std::string>& loaded,
-		bool isEntry,
-		const std::string& entryPath,
+		std::map<std::string, ParsedModule>& parsed,
 		std::map<std::string, std::vector<std::string>>& importGraph)
 	{
-		std::string canonical = std::filesystem::weakly_canonical(filePath).string();
-		if (loaded.count(canonical))
-			return;
-		loaded.insert(canonical);
-		importGraph[canonical];
-		diags.AddSource(filePath, source);
+		const std::string entryCanonical = std::filesystem::weakly_canonical(entryPath).string();
+		std::set<std::string> seen{ entryCanonical };
+		std::vector<std::string> wave{ entryCanonical };
 
-		std::vector<StatementPointer> own;
-		if (!ParseFile(filePath, source, diags, own))
+		while (!wave.empty()) {
+			std::vector<std::string> files;
+			std::vector<std::string> sources;
+			for (const std::string& file : wave) {
+				std::string source;
+				if (file == entryCanonical)
+					source = entrySource;
+				else if (!ReadFile(file, source)) {
+					parsed[file].unreadable = true;
+					continue;
+				}
+				files.push_back(file);
+				sources.push_back(std::move(source));
+			}
+
+			std::vector<ParsedModule> results(files.size());
+			std::vector<std::vector<std::string>> children(files.size());
+			std::atomic<std::size_t> next(0);
+
+			const auto worker = [&]() {
+				for (;;) {
+					const std::size_t index = next.fetch_add(1);
+					if (index >= files.size())
+						return;
+					ParseModuleFile(files[index], sources[index], diags, results[index]);
+					children[index] = ImportTargets(
+						results[index].statements,
+						natives,
+						std::filesystem::path(files[index]).parent_path().string());
+				}
+			};
+
+			unsigned jobs = std::thread::hardware_concurrency();
+			if (jobs == 0)
+				jobs = 1;
+			jobs = std::min(jobs, static_cast<unsigned>(files.size()));
+			if (jobs <= 1) {
+				worker();
+			}
+			else {
+				std::vector<std::thread> pool;
+				pool.reserve(jobs);
+				for (unsigned i = 0; i < jobs; i++)
+					pool.emplace_back(worker);
+				for (auto& thread : pool)
+					thread.join();
+			}
+
+			for (std::size_t i = 0; i < files.size(); i++) {
+				parsed[files[i]] = std::move(results[i]);
+				importGraph[files[i]] = children[i];
+			}
+
+			std::vector<std::string> nextWave;
+			for (const std::vector<std::string>& list : children) {
+				for (const std::string& target : list) {
+					if (seen.insert(target).second)
+						nextWave.push_back(target);
+				}
+			}
+			wave = std::move(nextWave);
+		}
+	}
+
+	void AssembleModule(
+		const std::string& filePath,
+		NativeRegistry& natives,
+		DiagnosticList& diags,
+		std::map<std::string, ParsedModule>& parsed,
+		std::vector<StatementPointer>& program,
+		std::set<std::string>& visited,
+		bool isEntry,
+		const std::string& entryPath)
+	{
+		std::string canonical = std::filesystem::weakly_canonical(filePath).string();
+		if (visited.count(canonical))
 			return;
+		visited.insert(canonical);
+
+		auto found = parsed.find(canonical);
+		if (found == parsed.end() || !found->second.ok)
+			return;
+
+		std::vector<StatementPointer> own = std::move(found->second.statements);
 
 		if (!isEntry)
 			RejectMain(own, filePath, entryPath, diags);
@@ -344,8 +454,9 @@ namespace {
 				continue;
 			}
 
-			std::string moduleSource;
-			if (!ReadFile(resolved, moduleSource)) {
+			std::string canonicalTarget = std::filesystem::weakly_canonical(resolved).string();
+			auto target = parsed.find(canonicalTarget);
+			if (target == parsed.end() || target->second.unreadable) {
 				diags.Add(Stage::Semantic, filePath, imp->line, imp->column,
 						  "cannot open module file '" + resolved + "'");
 				imp->isUserModule = true;
@@ -353,9 +464,7 @@ namespace {
 				continue;
 			}
 
-			LoadModule(resolved, moduleSource, natives, diags, program, loaded, false, entryPath, importGraph);
-			importGraph[canonical].push_back(
-				std::filesystem::weakly_canonical(resolved).string());
+			AssembleModule(resolved, natives, diags, parsed, program, visited, false, entryPath);
 
 			imp->isUserModule = true;
 			imp->path = std::filesystem::path(resolved).stem().string();
@@ -556,8 +665,14 @@ bool RunFrontend(
 {
 	RegisterStdLib(natives, types);
 
-	std::set<std::string> loaded;
-	LoadModule(path, source, natives, diags, program, loaded, true, path, importGraph);
+	std::map<std::string, ParsedModule> parsed;
+	{
+		BYTEVITE_PROFILE_SCOPE("parse");
+		DiscoverModules(path, source, natives, diags, parsed, importGraph);
+	}
+
+	std::set<std::string> visited;
+	AssembleModule(path, natives, diags, parsed, program, visited, true, path);
 	if (diags.HasErrors())
 		return false;
 
