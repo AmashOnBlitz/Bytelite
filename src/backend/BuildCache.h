@@ -1,6 +1,7 @@
 #ifndef BUILDCACHE_H
 #define BUILDCACHE_H
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -20,6 +21,8 @@ public:
 			   const std::string& bytes, std::filesystem::path& out) const;
 
 	void Clear() const;
+	void CollectGarbage(std::uintmax_t maxBytes) const;
+	long long Stores() const { return mStores.load(); }
 
 	static std::string HashText(const std::string& text);
 	static std::string HashFile(const std::filesystem::path& path, bool& ok);
@@ -27,6 +30,7 @@ public:
 
 private:
 	std::filesystem::path mRoot;
+	mutable std::atomic<long long> mStores{0};
 };
 
 #endif // !BUILDCACHE_H

@@ -69,9 +69,13 @@ Backend::~Backend() = default;
 
 bool Backend::Initialize(llvm::Module& module, std::string& error)
 {
-	llvm::InitializeNativeTarget();
-	llvm::InitializeNativeTargetAsmPrinter();
-	llvm::InitializeNativeTargetAsmParser();
+	static const bool targetsRegistered = [] {
+		llvm::InitializeNativeTarget();
+		llvm::InitializeNativeTargetAsmPrinter();
+		llvm::InitializeNativeTargetAsmParser();
+		return true;
+	}();
+	(void)targetsRegistered;
 
 	if (!mMachine) {
 		const std::string name = llvm::sys::getDefaultTargetTriple();
@@ -673,14 +677,41 @@ namespace {
 				linkArgStorage.push_back("/libpath:" + dir);
 		}
 
-		linkArgStorage.push_back("--lto-O" + std::to_string(std::max(0, options.ltoLevel)));
-		if (options.thinLto) {
+		bool anyBitcode = false;
+		for (const std::string& o : objects)
+			if (o.size() >= 3 && o.compare(o.size() - 3, 3, ".bc") == 0)
+				anyBitcode = true;
+		if (anyBitcode) {
 			unsigned jobs = options.thinLtoJobs;
 			if (jobs == 0)
 				jobs = std::max(1u, std::thread::hardware_concurrency());
-			linkArgStorage.push_back("--thinlto-jobs=" + std::to_string(jobs));
-			if (!options.thinLtoCacheDir.empty())
-				linkArgStorage.push_back("--thinlto-cache-dir=" + options.thinLtoCacheDir);
+			const std::string level = std::to_string(std::max(0, options.ltoLevel));
+			if (flavor == "coff") {
+				linkArgStorage.push_back("/opt:lldlto=" + level);
+				if (options.thinLto) {
+					linkArgStorage.push_back("/opt:lldltojobs=" + std::to_string(jobs));
+					if (!options.thinLtoCacheDir.empty())
+						linkArgStorage.push_back("/lldltocache:" + options.thinLtoCacheDir);
+				}
+			}
+			else if (flavor == "macho") {
+				linkArgStorage.push_back("--lto-O" + level);
+				if (options.thinLto) {
+					linkArgStorage.push_back("--thinlto-jobs=" + std::to_string(jobs));
+					if (!options.thinLtoCacheDir.empty()) {
+						linkArgStorage.push_back("-cache_path_lto");
+						linkArgStorage.push_back(options.thinLtoCacheDir);
+					}
+				}
+			}
+			else {
+				linkArgStorage.push_back("--lto-O" + level);
+				if (options.thinLto) {
+					linkArgStorage.push_back("--thinlto-jobs=" + std::to_string(jobs));
+					if (!options.thinLtoCacheDir.empty())
+						linkArgStorage.push_back("--thinlto-cache-dir=" + options.thinLtoCacheDir);
+				}
+			}
 		}
 
 		for (const std::string& a : linkArgStorage)

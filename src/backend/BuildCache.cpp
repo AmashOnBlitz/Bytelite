@@ -1,4 +1,5 @@
 #include "BuildCache.h"
+#include <algorithm>
 #include <array>
 #include <llvm/Support/SHA256.h>
 #include <llvm/Support/FileSystem.h>
@@ -72,6 +73,7 @@ bool BuildCache::Store(const std::string& kind, const std::string& key, const st
 		std::error_code ignored;
 		std::filesystem::remove(temp, ignored);
 	}
+	mStores.fetch_add(1, std::memory_order_relaxed);
 	out = finalPath;
 	return true;
 }
@@ -83,6 +85,53 @@ void BuildCache::Clear() const
 	std::error_code ignored;
 	for (const char* entry : { "module", "shim", "exe", "thinlto" }) {
 		std::filesystem::remove_all(mRoot / entry, ignored);
+	}
+}
+
+void BuildCache::CollectGarbage(std::uintmax_t maxBytes) const
+{
+	if (!Enabled())
+		return;
+
+	struct Entry {
+		std::filesystem::path path;
+		std::uintmax_t size;
+		std::filesystem::file_time_type mtime;
+	};
+
+	std::vector<Entry> entries;
+	std::uintmax_t total = 0;
+
+	std::error_code ec;
+	for (std::filesystem::recursive_directory_iterator it(mRoot, ec), end;
+		 !ec && it != end;
+		 it.increment(ec)) {
+		std::error_code statEc;
+		if (!it->is_regular_file(statEc) || statEc)
+			continue;
+		const std::uintmax_t size = it->file_size(statEc);
+		if (statEc)
+			continue;
+		const std::filesystem::file_time_type mtime = it->last_write_time(statEc);
+		if (statEc)
+			continue;
+		entries.push_back({ it->path(), size, mtime });
+		total += size;
+	}
+
+	if (total <= maxBytes)
+		return;
+
+	std::sort(entries.begin(), entries.end(),
+			  [](const Entry& left, const Entry& right) { return left.mtime < right.mtime; });
+
+	std::uintmax_t removed = 0;
+	std::error_code ignored;
+	for (const Entry& entry : entries) {
+		if (total - removed <= maxBytes)
+			break;
+		if (std::filesystem::remove(entry.path, ignored))
+			removed += entry.size;
 	}
 }
 

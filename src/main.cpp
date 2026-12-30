@@ -52,6 +52,7 @@ namespace {
 	constexpr int EXITDATAERR = 65;
 	constexpr int EXITNOINPUT = 66;
 	constexpr int EXITSOFTWARE = 70;
+	constexpr std::uintmax_t kCacheCap = 2ull * 1024 * 1024 * 1024;
 
 	std::filesystem::path GetExeDir()
 	{
@@ -116,7 +117,9 @@ namespace {
 			<< "  --cache-dir <path>        Build cache directory (default: "
 			<< DefaultCacheDir().generic_string() << ")\n"
 			<< "  --no-cache                Disable the build cache for this build\n"
-			<< "  --thinlto                 Use ThinLTO (parallel, cacheable)\n"
+			<< "  --thinlto                 Use ThinLTO (default with 4+ cores)\n"
+			<< "  --full-lto                Use full LTO (default with fewer cores)\n"
+			<< "  --gc-cache [MiB]          Collect build cache garbage (default limit 2048 MiB)\n"
 			<< "  --profile                 Print per-stage build timings\n"
 			<< '\n'
 			<< "DEVELOPER TOOLS\n"
@@ -651,6 +654,7 @@ struct BuildOptions {
 	std::string cacheDir;
 	bool noCache = false;
 	bool thinLto = false;
+	bool fullLto = false;
 };
 
 bool RunFrontend(
@@ -952,6 +956,9 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		else if (option == "--thinlto") {
 			options.thinLto = true;
 		}
+		else if (option == "--full-lto") {
+			options.fullLto = true;
+		}
 		else {
 			std::cerr << "error: unknown build option '" << option << "'\n";
 			return EXITUSAGE;
@@ -1025,11 +1032,13 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 
 	Backend backend;
 	std::string error;
+	const bool directObjects = options.level == OptLevel::O0;
 
 	std::vector<std::string> files = ProgramModuleFiles(program, path);
 	std::map<std::string, std::string> keys;
 	std::map<std::string, std::filesystem::path> cachedBc;
 	std::set<std::string> skip;
+	const std::string artifactExt = directObjects ? ".o" : ".bc";
 	if (cache.Enabled()) {
 		BYTEVITE_PROFILE_SCOPE("cache-lookup");
 		const std::string surface = SignatureSurface(functions, types, program);
@@ -1037,7 +1046,7 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			const std::string key = ModuleCacheKey(file, importGraph, surface, options.debug);
 			keys[file] = key;
 			std::filesystem::path bc;
-			if (!key.empty() && cache.Find("module", key, ".bc", bc)) {
+			if (!key.empty() && cache.Find("module", key, artifactExt, bc)) {
 				cachedBc[file] = bc;
 				skip.insert(file);
 			}
@@ -1093,10 +1102,72 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			: function.library + "__" + mangled);
 	}
 
+	std::vector<std::string> emittedObjects;
+	if (directObjects) {
+		BYTEVITE_PROFILE_SCOPE("emit-objects");
+		std::vector<std::size_t> live;
+		for (std::size_t i = 0; i < modules.size(); i++)
+			if (modules[i].module)
+				live.push_back(i);
+
+		emittedObjects.resize(modules.size());
+		std::atomic<std::size_t> next(0);
+		std::atomic<bool> failed(false);
+		std::string emitError;
+
+		const auto worker = [&]() {
+			Backend threadBackend;
+			std::string err;
+			for (;;) {
+				const std::size_t n = next.fetch_add(1);
+				if (n >= live.size() || failed.load())
+					return;
+				llvm::SmallString<256> temp;
+				if (std::error_code fileFailed = llvm::sys::fs::createTemporaryFile("bytevite", "o", temp)) {
+					err = "cannot create a temporary file: " + fileFailed.message();
+				}
+				else {
+					const std::string tempPath = temp.str().str();
+					if (!threadBackend.Initialize(*modules[live[n]].module, err)
+						|| !threadBackend.EmitObject(*modules[live[n]].module, tempPath, err)) {
+						std::error_code cleanup;
+						std::filesystem::remove(tempPath, cleanup);
+					}
+					else {
+						emittedObjects[live[n]] = tempPath;
+					}
+				}
+				if (!err.empty() && !failed.exchange(true))
+					emitError = err;
+			}
+		};
+
+		unsigned jobs = std::thread::hardware_concurrency();
+		if (jobs == 0)
+			jobs = 1;
+		jobs = std::min(jobs, static_cast<unsigned>(live.size() == 0 ? 1 : live.size()));
+		if (jobs <= 1) {
+			worker();
+		}
+		else {
+			std::vector<std::thread> pool;
+			pool.reserve(jobs);
+			for (unsigned i = 0; i < jobs; i++)
+				pool.emplace_back(worker);
+			for (auto& thread : pool)
+				thread.join();
+		}
+		if (failed.load()) {
+			std::cerr << "error: " << (emitError.empty() ? "object emission failed" : emitError) << "\n";
+			return EXITSOFTWARE;
+		}
+	}
+
 	std::vector<std::string> objects;
 	std::vector<std::filesystem::path> temps;
 	std::set<std::string> usedNatives;
-	for (SplitModule& module : modules) {
+	for (std::size_t moduleIndex = 0; moduleIndex < modules.size(); moduleIndex++) {
+		SplitModule& module = modules[moduleIndex];
 		if (!module.module) {
 			objects.push_back(cachedBc[module.file].string());
 			std::filesystem::path nativesList = cachedBc[module.file];
@@ -1121,34 +1192,57 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			}
 		}
 
-		const std::string bytes = Backend::BitcodeBytes(*module.module);
-		if (cache.Enabled() && !keys[module.file].empty()) {
-			std::filesystem::path stored;
-			if (!cache.Store("module", keys[module.file], ".bc", bytes, stored)) {
-				std::cerr << "error: cannot write to the build cache at '" << cache.Root().string() << "'\n";
-				return EXITSOFTWARE;
-			}
-			objects.push_back(stored.string());
-			std::filesystem::path ignoredPath;
-			cache.Store("module", keys[module.file], ".nat", nativesText, ignoredPath);
-		}
-		else {
-			llvm::SmallString<256> temp;
-			if (std::error_code failed = llvm::sys::fs::createTemporaryFile("bytevite", "bc", temp)) {
-				std::cerr << "error: cannot create a temporary file: " << failed.message() << "\n";
-				return EXITSOFTWARE;
-			}
-			const std::string tempPath = temp.str().str();
-			{
-				std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
-				out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-				if (!out) {
-					std::cerr << "error: cannot write '" << tempPath << "'\n";
+		if (directObjects) {
+			const std::string tempPath = emittedObjects[moduleIndex];
+			if (cache.Enabled() && !keys[module.file].empty()) {
+				std::string bytes;
+				ReadFile(tempPath, bytes);
+				std::filesystem::path stored;
+				if (!cache.Store("module", keys[module.file], ".o", bytes, stored)) {
+					std::cerr << "error: cannot write to the build cache at '" << cache.Root().string() << "'\n";
 					return EXITSOFTWARE;
 				}
+				objects.push_back(stored.string());
+				std::error_code cleanup;
+				std::filesystem::remove(tempPath, cleanup);
+				std::filesystem::path ignoredPath;
+				cache.Store("module", keys[module.file], ".nat", nativesText, ignoredPath);
 			}
-			objects.push_back(tempPath);
-			temps.push_back(tempPath);
+			else {
+				objects.push_back(tempPath);
+				temps.push_back(tempPath);
+			}
+		}
+		else {
+			const std::string bytes = Backend::BitcodeBytes(*module.module);
+			if (cache.Enabled() && !keys[module.file].empty()) {
+				std::filesystem::path stored;
+				if (!cache.Store("module", keys[module.file], ".bc", bytes, stored)) {
+					std::cerr << "error: cannot write to the build cache at '" << cache.Root().string() << "'\n";
+					return EXITSOFTWARE;
+				}
+				objects.push_back(stored.string());
+				std::filesystem::path ignoredPath;
+				cache.Store("module", keys[module.file], ".nat", nativesText, ignoredPath);
+			}
+			else {
+				llvm::SmallString<256> temp;
+				if (std::error_code failed = llvm::sys::fs::createTemporaryFile("bytevite", "bc", temp)) {
+					std::cerr << "error: cannot create a temporary file: " << failed.message() << "\n";
+					return EXITSOFTWARE;
+				}
+				const std::string tempPath = temp.str().str();
+				{
+					std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+					out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+					if (!out) {
+						std::cerr << "error: cannot write '" << tempPath << "'\n";
+						return EXITSOFTWARE;
+					}
+				}
+				objects.push_back(tempPath);
+				temps.push_back(tempPath);
+			}
 		}
 	}
 
@@ -1168,8 +1262,11 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 
 	LinkOptions linkOptions;
 	linkOptions.ltoLevel = static_cast<int>(options.level);
-	linkOptions.thinLto = options.thinLto;
-	if (options.thinLto && cache.Enabled()) {
+	bool thinLto = options.thinLto;
+	if (!thinLto && !options.fullLto && std::thread::hardware_concurrency() >= 4)
+		thinLto = true;
+	if (thinLto && cache.Enabled()) {
+		linkOptions.thinLto = true;
 		linkOptions.thinLtoCacheDir = (cache.Root() / "thinlto").string();
 		std::error_code ec;
 		std::filesystem::create_directories(linkOptions.thinLtoCacheDir, ec);
@@ -1185,6 +1282,10 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		std::cerr << "error: " << error << "\n";
 		return EXITSOFTWARE;
 	}
+
+	if (cache.Enabled() && cache.Stores() > 0)
+		cache.CollectGarbage(kCacheCap);
+
 	bytevite::profile::Report(std::cerr);
 	return EXITOK;
 }
@@ -1242,6 +1343,19 @@ int main(int argc, char* argv[]) {
 		return RunSelfTest();
 	if (arg == "--gen-stdlib")
 		return GenerateStdLib(argc > 2 ? argv[2] : "stdlib");
+	if (arg == "--gc-cache") {
+		std::uintmax_t cap = kCacheCap;
+		if (argc > 2 && argv[2][0] >= '0' && argv[2][0] <= '9')
+			cap = std::strtoull(argv[2], nullptr, 10) * 1024 * 1024;
+		BuildCache cache(DefaultCacheDir());
+		if (!cache.Enabled()) {
+			std::cerr << "error: no cache directory (set HOME or --cache-dir)\n";
+			return EXITUSAGE;
+		}
+		cache.CollectGarbage(cap);
+		std::cout << "collected " << cache.Root().string() << "\n";
+		return EXITOK;
+	}
 	if (arg == "--clear-cache") {
 		BuildCache cache(argc > 2 && argv[2][0] && argv[2][0] != '-'
 			? std::filesystem::path(argv[2])
