@@ -2914,6 +2914,7 @@ bool GenerateModules(
 	const std::string& entryFile,
 	bool debug,
 	unsigned jobs,
+	const std::set<std::string>& skip,
 	std::vector<SplitModule>& out,
 	std::string& error)
 {
@@ -2937,6 +2938,9 @@ bool GenerateModules(
 			const std::size_t index = next.fetch_add(1);
 			if (index >= files.size() || failed.load())
 				return;
+			if (skip.count(files[index]))
+				continue;
+
 			CodeGen* codegen = new CodeGen(types, diags, files[index], debug);
 			codegen->ConfigureSplit(
 				files[index],
@@ -2957,7 +2961,7 @@ bool GenerateModules(
 	};
 
 	const unsigned threads = std::max(1u, std::min(jobs ? jobs : 1u,
-		static_cast<unsigned>(files.size())));
+		static_cast<unsigned>(files.size() - std::min(skip.size(), files.size()))));
 	if (threads <= 1) {
 		worker();
 	}

@@ -9,6 +9,8 @@ namespace llvm {
 	class TargetMachine;
 }
 
+class BuildCache;
+
 enum class OptLevel {
 	O0,
 	O1,
@@ -21,6 +23,7 @@ struct LinkOptions {
 	bool thinLto = false;
 	std::string thinLtoCacheDir;
 	unsigned thinLtoJobs = 0;
+	const BuildCache* cache = nullptr;
 };
 
 class Backend {

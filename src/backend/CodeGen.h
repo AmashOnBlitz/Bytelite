@@ -261,6 +261,7 @@ bool GenerateModules(
 	const std::string& entryFile,
 	bool debug,
 	unsigned jobs,
+	const std::set<std::string>& skip,
 	std::vector<SplitModule>& out,
 	std::string& error);
 

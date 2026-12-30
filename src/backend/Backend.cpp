@@ -3,8 +3,10 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <vector>
 #include "BuildInfo.h"
+#include "BuildCache.h"
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LegacyPassManager.h>
@@ -560,6 +562,8 @@ namespace {
 		}
 	}
 
+	bool ReadFileBytes(const std::filesystem::path& path, std::string& bytes);
+
 	bool LinkInProcess(
 		const std::vector<std::string>& objects,
 		const std::filesystem::path& output,
@@ -682,6 +686,51 @@ namespace {
 		for (const std::string& a : linkArgStorage)
 			argv.push_back(a.c_str());
 
+		std::string exeKey;
+		if (options.cache && options.cache->Enabled()) {
+			std::vector<std::string> parts;
+			parts.push_back(std::string(bytevite::build::VERSION));
+			parts.push_back(triple);
+			parts.push_back(debug ? "g" : "");
+			parts.push_back("lto" + std::to_string(std::max(0, options.ltoLevel))
+				+ (options.thinLto ? "t" : ""));
+			for (const char* arg : argv) {
+				const std::string candidate(arg ? arg : "");
+				if (candidate.empty())
+					continue;
+				std::error_code ec;
+				if (candidate.front() == '-')
+					continue;
+				if (candidate == output.string())
+					continue;
+				if (!std::filesystem::exists(candidate, ec) || ec)
+					continue;
+				bool ok = false;
+				const std::string digest = BuildCache::HashFile(candidate, ok);
+				if (ok)
+					parts.push_back(candidate + ":" + digest);
+			}
+			exeKey = BuildCache::CombineHashes(parts);
+			std::filesystem::path cachedExe;
+			if (!exeKey.empty() && options.cache->Find("exe", exeKey, ".bin", cachedExe)) {
+				BYTEVITE_PROFILE_SCOPE("exe-cache-hit");
+				std::error_code ec;
+				std::filesystem::copy_file(
+					cachedExe, output,
+					std::filesystem::copy_options::overwrite_existing, ec);
+				if (!ec) {
+					std::filesystem::permissions(
+						output,
+						std::filesystem::perms::owner_exec
+						| std::filesystem::perms::group_exec
+						| std::filesystem::perms::others_exec,
+						std::filesystem::perm_options::add,
+						ec);
+					return true;
+				}
+			}
+		}
+
 		std::string lldOut;
 		llvm::raw_string_ostream lldStream(lldOut);
 		bool ok = false;
@@ -700,6 +749,96 @@ namespace {
 				"\n  Debian/Ubuntu: apt install build-essential";
 			return false;
 		}
+		if (!exeKey.empty()) {
+			std::string bytes;
+			std::filesystem::path stored;
+			if (ReadFileBytes(output, bytes)
+				&& options.cache->Store("exe", exeKey, ".bin", bytes, stored)) {
+			}
+		}
+		return true;
+	}
+
+	std::string ShimCacheKey(
+		const std::string& shimSource,
+		const std::filesystem::path& includeRoot,
+		bool debug,
+		const std::string& triple)
+	{
+		std::vector<std::string> parts;
+		parts.push_back(std::string(bytevite::build::VERSION));
+		parts.push_back(triple);
+		parts.push_back(debug ? "debug" : "release");
+
+		std::set<std::filesystem::path> files;
+		std::deque<std::pair<std::filesystem::path, std::string>> pending;
+		pending.emplace_back(std::filesystem::path(), shimSource);
+
+		while (!pending.empty() && files.size() < 192) {
+			const auto [baseDir, text] = pending.front();
+			pending.pop_front();
+
+			std::istringstream lines(text);
+			std::string line;
+			while (std::getline(lines, line)) {
+				const std::size_t at = line.find("#include");
+				if (at == std::string::npos)
+					continue;
+				const std::size_t open = line.find('"', at);
+				if (open == std::string::npos)
+					continue; // system header: covered by triple+version
+				const std::size_t close = line.find('"', open + 1);
+				if (close == std::string::npos)
+					continue;
+				std::string included = line.substr(open + 1, close - open - 1);
+
+				std::filesystem::path candidate(included);
+				if (candidate.is_absolute()) {
+				}
+				else if (!baseDir.empty()) {
+					candidate = baseDir / candidate;
+				}
+				else {
+					candidate = includeRoot / candidate;
+				}
+
+				std::error_code ec;
+				if (!std::filesystem::exists(candidate, ec) || ec) {
+					return {};
+				}
+				std::filesystem::path canonical = std::filesystem::weakly_canonical(candidate, ec);
+				if (ec)
+					canonical = candidate;
+				if (files.insert(canonical).second) {
+					std::ifstream in(canonical, std::ios::binary);
+					std::stringstream buffer;
+					buffer << in.rdbuf();
+					pending.emplace_back(canonical.parent_path(), buffer.str());
+				}
+			}
+		}
+
+		parts.push_back(BuildCache::HashText(shimSource));
+		std::vector<std::string> sorted(files.begin(), files.end());
+		for (const std::string& filePart : sorted) {
+				const std::filesystem::path file(filePart);
+			bool ok = false;
+			const std::string digest = BuildCache::HashFile(file, ok);
+			if (!ok)
+				return {};
+			parts.push_back(file.string() + ":" + digest);
+		}
+		return BuildCache::CombineHashes(parts);
+	}
+
+	bool ReadFileBytes(const std::filesystem::path& path, std::string& bytes)
+	{
+		std::ifstream in(path, std::ios::binary);
+		if (!in)
+			return false;
+		std::stringstream buffer;
+		buffer << in.rdbuf();
+		bytes = buffer.str();
 		return true;
 	}
 
@@ -746,12 +885,31 @@ bool Backend::Link(
 
 	const std::string triple = llvm::sys::getDefaultTargetTriple();
 
-	const std::filesystem::path shimObj = output + ".shim.o";
-	{
+	std::filesystem::path shimObj;
+	bool fromCache = false;
+	bool storedInCache = false;
+	std::string key;
+	if (options.cache && options.cache->Enabled()) {
+		BYTEVITE_PROFILE_SCOPE("shim-cache-key");
+		key = ShimCacheKey(shim, includeRoot, debug, triple);
+		if (!key.empty() && options.cache->Find("shim", key, ".o", shimObj))
+			fromCache = true;
+	}
+	if (!fromCache) {
+		shimObj = output + ".shim.o";
 		BYTEVITE_PROFILE_SCOPE("shim-compile");
 		if (!CompileShimInProcess(shim, includeRoot, resourceDir, triple, debug, shimObj, error)) {
 			std::filesystem::remove(shimObj);
 			return false;
+		}
+		if (!key.empty() && options.cache && options.cache->Enabled()) {
+			std::string bytes;
+			std::filesystem::path stored;
+			if (ReadFileBytes(shimObj, bytes)
+				&& options.cache->Store("shim", key, ".o", bytes, stored)) {
+				shimObj = stored;
+				storedInCache = true;
+			}
 		}
 	}
 
@@ -764,8 +922,10 @@ bool Backend::Link(
 		BYTEVITE_PROFILE_SCOPE("link");
 		ok = LinkInProcess(linkObjects, output, triple, debug, options, error);
 	}
-	std::error_code ignored;
-	std::filesystem::remove(shimObj, ignored);
+	if (!fromCache && !storedInCache) {
+		std::error_code ignored;
+		std::filesystem::remove(shimObj, ignored);
+	}
 	return ok;
 }
 

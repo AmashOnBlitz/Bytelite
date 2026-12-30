@@ -1,6 +1,8 @@
 #include <iostream>
 #include <string_view>
 #include "BuildInfo.h"
+#include <algorithm>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include "frontend/Lexer.h"
@@ -23,6 +25,7 @@
 #include "stdlib/StdLib.h"
 #include "stdlib/StdLibGen.h"
 #include "backend/Backend.h"
+#include "backend/BuildCache.h"
 #include "backend/Shim.h"
 #include "backend/CodeGen.h"
 #ifdef _WIN32
@@ -38,6 +41,8 @@
 #include <mach-o/dyld.h>
 #endif
 #endif
+
+std::filesystem::path DefaultCacheDir();
 
 namespace {
 	using namespace bytevite::build;
@@ -107,7 +112,10 @@ namespace {
 			<< "  -O3                       Aggressive optimizations\n"
 			<< "  -g                        Generate debug information\n"
 			<< "  --emit-ir                 Emit LLVM IR instead of executable\n"
-			<< "  --thinlto                 Use ThinLTO (parallel)\n"
+			<< "  --cache-dir <path>        Build cache directory (default: "
+			<< DefaultCacheDir().generic_string() << ")\n"
+			<< "  --no-cache                Disable the build cache for this build\n"
+			<< "  --thinlto                 Use ThinLTO (parallel, cacheable)\n"
 			<< "  --profile                 Print per-stage build timings\n"
 			<< '\n'
 			<< "DEVELOPER TOOLS\n"
@@ -262,12 +270,14 @@ namespace {
 		std::vector<StatementPointer>& program,
 		std::set<std::string>& loaded,
 		bool isEntry,
-		const std::string& entryPath)
+		const std::string& entryPath,
+		std::map<std::string, std::vector<std::string>>& importGraph)
 	{
 		std::string canonical = std::filesystem::weakly_canonical(filePath).string();
 		if (loaded.count(canonical))
 			return;
 		loaded.insert(canonical);
+		importGraph[canonical];
 		diags.AddSource(filePath, source);
 
 		std::vector<StatementPointer> own;
@@ -343,7 +353,9 @@ namespace {
 				continue;
 			}
 
-			LoadModule(resolved, moduleSource, natives, diags, program, loaded, false, entryPath);
+			LoadModule(resolved, moduleSource, natives, diags, program, loaded, false, entryPath, importGraph);
+			importGraph[canonical].push_back(
+				std::filesystem::weakly_canonical(resolved).string());
 
 			imp->isUserModule = true;
 			imp->path = std::filesystem::path(resolved).stem().string();
@@ -527,6 +539,8 @@ struct BuildOptions {
 	bool levelGiven = false;
 	OptLevel level = OptLevel::O2;
 	bool debug = false;
+	std::string cacheDir;
+	bool noCache = false;
 	bool thinLto = false;
 };
 
@@ -537,12 +551,13 @@ bool RunFrontend(
 	NativeRegistry& natives,
 	FunctionTable& functions,
 	DiagnosticList& diags,
-	std::vector<StatementPointer>& program)
+	std::vector<StatementPointer>& program,
+	std::map<std::string, std::vector<std::string>>& importGraph)
 {
 	RegisterStdLib(natives, types);
 
 	std::set<std::string> loaded;
-	LoadModule(path, source, natives, diags, program, loaded, true, path);
+	LoadModule(path, source, natives, diags, program, loaded, true, path, importGraph);
 	if (diags.HasErrors())
 		return false;
 
@@ -557,7 +572,8 @@ int RunValidations(
 	const std::string& source,
 	TypeTable& types,
 	NativeRegistry& natives,
-	std::vector<StatementPointer>& program)
+	std::vector<StatementPointer>& program,
+	const BuildCache* cache)
 {
 	bool found = false;
 	for (const auto& statement : program) {
@@ -604,6 +620,7 @@ int RunValidations(
 	const std::string object = output + ".o";
 
 	LinkOptions validationLink;
+	validationLink.cache = cache;
 	const bool linked = backend.EmitObject(*module, object, error)
 		&& backend.Link(std::vector<std::string>{ object }, shim, output, false, validationLink, error);
 	const bool passed = linked && backend.Run(output, error);
@@ -621,6 +638,164 @@ int RunValidations(
 		return EXITDATAERR;
 	}
 	return EXITOK;
+}
+
+std::filesystem::path DefaultCacheDir()
+{
+	if (const char* env = std::getenv("BYTEVITE_CACHE_DIR"))
+		if (*env)
+			return std::filesystem::path(env);
+#ifdef _WIN32
+	const char* local = std::getenv("LOCALAPPDATA");
+	if (local && *local)
+		return std::filesystem::path(local) / "bytevite" / "cache";
+#else
+	const char* xdg = std::getenv("XDG_CACHE_HOME");
+	if (xdg && *xdg)
+		return std::filesystem::path(xdg) / "bytevite";
+	const char* home = std::getenv("HOME");
+	if (home && *home)
+		return std::filesystem::path(home) / ".cache" / "bytevite";
+#ifdef __APPLE__
+	return std::filesystem::path(home ? home : "") / "Library" / "Caches" / "bytevite";
+#endif
+#endif
+	return {};
+}
+
+std::string SerializeType(const Type* type, int depth = 0)
+{
+	if (!type || depth > 16)
+		return "?";
+	switch (type->kind) {
+	case TypeKind::Void: return "void";
+	case TypeKind::Int: return "int";
+	case TypeKind::Float: return "float";
+	case TypeKind::Bool: return "bool";
+	case TypeKind::String: return "str";
+	case TypeKind::Null: return "null";
+	case TypeKind::Error: return "err";
+	case TypeKind::Array:
+		return "arr(" + SerializeType(type->element, depth + 1) + ")";
+	case TypeKind::Nullable:
+		return "opt(" + SerializeType(type->element, depth + 1) + ")";
+	case TypeKind::Function: {
+		std::string text = "fn(";
+		for (const Type* param : type->params)
+			text += SerializeType(param, depth + 1) + ",";
+		return text + ")->" + SerializeType(type->returnType, depth + 1);
+	}
+	case TypeKind::Enum: {
+		std::string text = "enum " + type->name;
+		if (type->isNative)
+			text += "*";
+		for (const EnumInfo& value : type->enumValues)
+			text += " " + value.name + "=" + std::to_string(value.value);
+		return text;
+	}
+	case TypeKind::Struct:
+	case TypeKind::Class: {
+		std::string text = (type->kind == TypeKind::Class ? "class " : "struct ") + type->name;
+		if (type->isNative)
+			text += "*";
+		for (const FieldInfo& field : type->fields)
+			text += " " + field.name + ":" + SerializeType(field.type, depth + 1)
+				+ (field.isMutable ? "m" : "") + (field.isPrivate ? "p" : "");
+		return text;
+	}
+	}
+	return "?";
+}
+
+std::string SignatureSurface(
+	FunctionTable& functions,
+	TypeTable& types,
+	const std::vector<StatementPointer>& program)
+{
+	std::vector<std::string> parts;
+	for (const FunctionSymbol& function : functions.All()) {
+		if (function.isGenericInstance)
+			continue;
+		std::string text = function.mangled;
+		for (std::size_t i = 0; i < function.params.size(); i++) {
+			text += "|" + SerializeType(function.params[i]);
+			if (i < function.paramRefs.size() && function.paramRefs[i])
+				text += "r";
+		}
+		text += "|" + SerializeType(function.returnType);
+		text += function.native ? "|n" : "|u";
+		parts.push_back(text);
+	}
+
+	std::vector<std::string> sorted(parts.begin(), parts.end());
+	std::sort(sorted.begin(), sorted.end());
+	parts = sorted;
+	parts.push_back("types");
+	for (auto& statement : program) {
+		auto* decl = dynamic_cast<const TypeDeclStatement*>(statement.get());
+		if (!decl)
+			continue;
+		std::string text = SerializeType(types.Find(decl->name));
+		parts.push_back(text);
+	}
+	parts.push_back("globals");
+	for (auto& statement : program) {
+		auto* var = dynamic_cast<const VarDeclStatement*>(statement.get());
+		if (!var || !var->resolvedType)
+			continue;
+		parts.push_back(var->name + (var->isRef ? ":r:" : "::") + SerializeType(var->resolvedType));
+	}
+	return BuildCache::CombineHashes(parts);
+}
+
+std::vector<std::string> ModuleClosure(
+	const std::string& file,
+	const std::map<std::string, std::vector<std::string>>& importGraph)
+{
+	std::vector<std::string> closure;
+	std::set<std::string> seen{ file };
+	std::deque<std::string> queue{ file };
+	while (!queue.empty()) {
+		const std::string current = queue.front();
+		queue.pop_front();
+		auto found = importGraph.find(current);
+		if (found == importGraph.end())
+			continue;
+		for (const std::string& imported : found->second) {
+			if (seen.insert(imported).second) {
+				closure.push_back(imported);
+				queue.push_back(imported);
+			}
+		}
+	}
+	std::sort(closure.begin(), closure.end());
+	return closure;
+}
+
+std::string ModuleCacheKey(
+	const std::string& file,
+	const std::map<std::string, std::vector<std::string>>& importGraph,
+	const std::string& surface,
+	bool debug)
+{
+	std::vector<std::string> parts;
+	parts.push_back(std::string(bytevite::build::VERSION));
+	parts.push_back(debug ? "g" : "");
+	parts.push_back("surface:" + surface);
+
+	bool ok = false;
+	std::string own = BuildCache::HashFile(file, ok);
+	if (!ok)
+		return {};
+	parts.push_back(file + ":" + own);
+
+	for (const std::string& imported : ModuleClosure(file, importGraph)) {
+		std::string digest = BuildCache::HashFile(imported, ok);
+		if (!ok)
+			return {};
+		parts.push_back(imported + ":" + digest);
+	}
+	return BuildCache::CombineHashes(parts);
 }
 
 [[nodiscard]]
@@ -649,6 +824,16 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		else if (option == "--profile") {
 			bytevite::profile::Enabled() = true;
 		}
+		else if (option == "--cache-dir") {
+			if (i + 1 >= argc) {
+				std::cerr << "error: '--cache-dir' needs a path\n";
+				return EXITUSAGE;
+			}
+			options.cacheDir = argv[++i];
+		}
+		else if (option == "--no-cache") {
+			options.noCache = true;
+		}
 		else if (option == "--thinlto") {
 			options.thinLto = true;
 		}
@@ -669,17 +854,25 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	NativeRegistry natives;
 	FunctionTable functions;
 	std::vector<StatementPointer> program;
+	std::map<std::string, std::vector<std::string>> importGraph;
 	{
 		BYTEVITE_PROFILE_SCOPE("frontend");
-		if (!RunFrontend(path, source, types, natives, functions, diags, program)) {
+		if (!RunFrontend(path, source, types, natives, functions, diags, program, importGraph)) {
 			diags.Print(std::cerr, source);
 			return EXITDATAERR;
 		}
 	}
 
+	BuildCache cache(options.noCache
+		? std::filesystem::path{}
+		: (options.cacheDir.empty() ? DefaultCacheDir() : std::filesystem::path(options.cacheDir)));
+	if (!options.noCache && !cache.Enabled())
+		std::cerr << "note: no usable cache directory (set HOME or --cache-dir); building without a cache\n";
+
 	{
 		BYTEVITE_PROFILE_SCOPE("validate");
-		const int validated = RunValidations(path, source, types, natives, program);
+		const BuildCache* validationCache = cache.Enabled() ? &cache : nullptr;
+		const int validated = RunValidations(path, source, types, natives, program, validationCache);
 		if (validated != EXITOK)
 			return validated;
 	}
@@ -718,6 +911,24 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	Backend backend;
 	std::string error;
 
+	std::vector<std::string> files = ProgramModuleFiles(program, path);
+	std::map<std::string, std::string> keys;
+	std::map<std::string, std::filesystem::path> cachedBc;
+	std::set<std::string> skip;
+	if (cache.Enabled()) {
+		BYTEVITE_PROFILE_SCOPE("cache-lookup");
+		const std::string surface = SignatureSurface(functions, types, program);
+		for (const std::string& file : files) {
+			const std::string key = ModuleCacheKey(file, importGraph, surface, options.debug);
+			keys[file] = key;
+			std::filesystem::path bc;
+			if (!key.empty() && cache.Find("module", key, ".bc", bc)) {
+				cachedBc[file] = bc;
+				skip.insert(file);
+			}
+		}
+	}
+
 	std::vector<SplitModule> modules;
 	{
 		BYTEVITE_PROFILE_SCOPE("codegen");
@@ -725,7 +936,7 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		if (const char* env = std::getenv("BYTEVITE_CODEGEN_JOBS"))
 			if (*env)
 				jobs = static_cast<unsigned>(std::max(1, std::atoi(env)));
-		if (!GenerateModules(types, diags, program, path, options.debug, jobs, modules, error)) {
+		if (!GenerateModules(types, diags, program, path, options.debug, jobs, skip, modules, error)) {
 			diags.Print(std::cerr, source);
 			return EXITDATAERR;
 		}
@@ -757,31 +968,73 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		return EXITUSAGE;
 	}
 
+	std::set<std::string> nativeMangled;
+	for (const NativeFunction& function : natives.Functions()) {
+		if (function.isMethod)
+			continue;
+		const std::string mangled = MangleName(function.name, function.params);
+		nativeMangled.insert(function.library.empty()
+			? mangled
+			: function.library + "__" + mangled);
+	}
+
 	std::vector<std::string> objects;
 	std::vector<std::filesystem::path> temps;
+	std::set<std::string> usedNatives;
 	for (SplitModule& module : modules) {
+		if (!module.module) {
+			objects.push_back(cachedBc[module.file].string());
+			std::filesystem::path nativesList = cachedBc[module.file];
+			nativesList.replace_extension(".nat");
+			std::ifstream in(nativesList);
+			std::string name;
+			while (in >> name)
+				usedNatives.insert(name);
+			continue;
+		}
+
 		if (!backend.Initialize(*module.module, error)) {
 			std::cerr << "error: " << error << "\n";
 			return EXITSOFTWARE;
 		}
 
-		const std::string bytes = Backend::BitcodeBytes(*module.module);
-		llvm::SmallString<256> temp;
-		if (std::error_code failed = llvm::sys::fs::createTemporaryFile("bytevite", "bc", temp)) {
-			std::cerr << "error: cannot create a temporary file: " << failed.message() << "\n";
-			return EXITSOFTWARE;
-		}
-		const std::string tempPath = temp.str().str();
-		{
-			std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
-			out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-			if (!out) {
-				std::cerr << "error: cannot write '" << tempPath << "'\n";
-				return EXITSOFTWARE;
+		std::string nativesText;
+		for (const llvm::Function& function : *module.module) {
+			if (function.isDeclaration() && nativeMangled.count(function.getName().str())) {
+				usedNatives.insert(function.getName().str());
+				nativesText += function.getName().str() + "\n";
 			}
 		}
-		objects.push_back(tempPath);
-		temps.push_back(tempPath);
+
+		const std::string bytes = Backend::BitcodeBytes(*module.module);
+		if (cache.Enabled() && !keys[module.file].empty()) {
+			std::filesystem::path stored;
+			if (!cache.Store("module", keys[module.file], ".bc", bytes, stored)) {
+				std::cerr << "error: cannot write to the build cache at '" << cache.Root().string() << "'\n";
+				return EXITSOFTWARE;
+			}
+			objects.push_back(stored.string());
+			std::filesystem::path ignoredPath;
+			cache.Store("module", keys[module.file], ".nat", nativesText, ignoredPath);
+		}
+		else {
+			llvm::SmallString<256> temp;
+			if (std::error_code failed = llvm::sys::fs::createTemporaryFile("bytevite", "bc", temp)) {
+				std::cerr << "error: cannot create a temporary file: " << failed.message() << "\n";
+				return EXITSOFTWARE;
+			}
+			const std::string tempPath = temp.str().str();
+			{
+				std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+				out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+				if (!out) {
+					std::cerr << "error: cannot write '" << tempPath << "'\n";
+					return EXITSOFTWARE;
+				}
+			}
+			objects.push_back(tempPath);
+			temps.push_back(tempPath);
+		}
 	}
 
 	std::vector<const llvm::Module*> liveModules;
@@ -792,7 +1045,7 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	std::string shim;
 	{
 		BYTEVITE_PROFILE_SCOPE("shim-generate");
-		if (!GenerateShimMulti(liveModules, std::set<std::string>{}, natives, types, shim, error)) {
+		if (!GenerateShimMulti(liveModules, usedNatives, natives, types, shim, error)) {
 			std::cerr << "error: " << error << "\n";
 			return EXITSOFTWARE;
 		}
@@ -801,6 +1054,12 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	LinkOptions linkOptions;
 	linkOptions.ltoLevel = static_cast<int>(options.level);
 	linkOptions.thinLto = options.thinLto;
+	if (options.thinLto && cache.Enabled()) {
+		linkOptions.thinLtoCacheDir = (cache.Root() / "thinlto").string();
+		std::error_code ec;
+		std::filesystem::create_directories(linkOptions.thinLtoCacheDir, ec);
+	}
+	linkOptions.cache = cache.Enabled() ? &cache : nullptr;
 
 	const bool linked = backend.Link(objects, shim, options.output, options.debug, linkOptions, error);
 	for (const std::filesystem::path& temp : temps) {
@@ -868,6 +1127,19 @@ int main(int argc, char* argv[]) {
 		return RunSelfTest();
 	if (arg == "--gen-stdlib")
 		return GenerateStdLib(argc > 2 ? argv[2] : "stdlib");
+	if (arg == "--clear-cache") {
+		BuildCache cache(argc > 2 && argv[2][0] && argv[2][0] != '-'
+			? std::filesystem::path(argv[2])
+			: DefaultCacheDir());
+		if (!cache.Enabled()) {
+			std::cerr << "error: no cache directory to clear (set HOME or --cache-dir)\n";
+			return EXITUSAGE;
+		}
+		cache.Clear();
+		std::cout << "cleared " << cache.Root().string() << "\n";
+		return EXITOK;
+	}
+
 	if (arg.starts_with("-")) {
 		std::cerr << "error: unknown option '" << arg << "'\n";
 		return EXITUSAGE;

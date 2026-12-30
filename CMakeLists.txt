@@ -478,6 +478,8 @@ add_executable(${BYTELET_CLI_NAME}
     src/frontend/Ast.h
     src/backend/Backend.h
     src/backend/Backend.cpp
+    src/backend/BuildCache.h
+    src/backend/BuildCache.cpp
     src/backend/CodeGen.h
     src/backend/CodeGen.cpp
     src/backend/Shim.h

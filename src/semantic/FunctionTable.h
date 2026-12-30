@@ -44,6 +44,8 @@ class FunctionTable {
 public:
 	FunctionSymbol* Add(const FunctionSymbol& symbol);
 
+	const std::deque<FunctionSymbol>& All() const { return mAll; }
+
 	std::vector<const FunctionSymbol*> FindByName(const std::string& name) const;
 
 	const FunctionSymbol* FindExact(
