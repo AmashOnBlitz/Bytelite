@@ -205,6 +205,17 @@ bool GenerateShim(
 	std::string& source,
 	std::string& error)
 {
+	return GenerateShimMulti({ &module }, {}, natives, types, source, error);
+}
+
+bool GenerateShimMulti(
+	const std::vector<const llvm::Module*>& modules,
+	const std::set<std::string>& extraNatives,
+	const NativeRegistry& natives,
+	TypeTable& types,
+	std::string& source,
+	std::string& error)
+{
 	std::map<std::string, const NativeFunction*> byMangled;
 	for (const NativeFunction& function : natives.Functions()) {
 		if (function.isMethod)
@@ -214,20 +225,39 @@ bool GenerateShim(
 	}
 
 	std::set<std::string> headers;
+	std::set<std::string> emitted;
 	std::vector<const Type*> mirrorOrder;
 	std::set<const Type*> mirrorSeen;
 	std::ostringstream decls;
 	std::ostringstream bodies;
 
-	for (const llvm::Function& function : module) {
-		if (!function.isDeclaration())
+	std::vector<std::pair<std::string, const NativeFunction*>> queue;
+	for (const llvm::Module* module : modules) {
+		if (!module)
 			continue;
-
-		auto found = byMangled.find(function.getName().str());
+		for (const llvm::Function& function : *module) {
+			if (!function.isDeclaration())
+				continue;
+			auto found = byMangled.find(function.getName().str());
+			if (found == byMangled.end())
+				continue;
+			if (!emitted.insert(function.getName().str()).second)
+				continue;
+			queue.emplace_back(function.getName().str(), found->second);
+		}
+	}
+	for (const std::string& mangled : extraNatives) {
+		auto found = byMangled.find(mangled);
 		if (found == byMangled.end())
 			continue;
+		if (!emitted.insert(mangled).second)
+			continue;
+		queue.emplace_back(mangled, found->second);
+	}
 
-		const NativeFunction& native = *found->second;
+	for (const auto& entry : queue) {
+		const std::string& mangledName = entry.first;
+		const NativeFunction& native = *entry.second;
 		const std::string result = CType(native.returnType, types, false);
 		bool supported = !result.empty();
 
@@ -271,7 +301,6 @@ bool GenerateShim(
 
 		CollectHeaders(native.cppHeader, headers);
 
-		const std::string mangledName = function.getName().str();
 		const std::string call = native.cppCall + templateText + "(" + arguments.str() + ")";
 
 		EmitSignature(decls, result, mangledName, params);

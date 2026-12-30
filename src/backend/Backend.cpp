@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 #include "BuildInfo.h"
+#include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/MC/TargetRegistry.h>
@@ -37,6 +38,8 @@
 #include <clang/Basic/Diagnostic.h>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
+#include <thread>
 #include "../diagnostics/Profiling.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -64,35 +67,46 @@ bool Backend::Initialize(llvm::Module& module, std::string& error)
 	llvm::InitializeNativeTargetAsmPrinter();
 	llvm::InitializeNativeTargetAsmParser();
 
-	const std::string name = llvm::sys::getDefaultTargetTriple();
-	llvm::TargetOptions options;
+	if (!mMachine) {
+		const std::string name = llvm::sys::getDefaultTargetTriple();
+		llvm::TargetOptions options;
 
 #if LLVM_VERSION_MAJOR >= 21
-	const llvm::Triple triple(name);
-	const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, error);
-	if (!target)
-		return false;
-	mMachine.reset(target->createTargetMachine(triple, "generic", "", options, llvm::Reloc::PIC_));
-	module.setTargetTriple(triple);
+		const llvm::Triple triple(name);
+		const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, error);
+		if (!target)
+			return false;
+		mMachine.reset(target->createTargetMachine(triple, "generic", "", options, llvm::Reloc::PIC_));
+		if (!mMachine) {
+			error = "cannot create a target machine for " + name;
+			return false;
+		}
+		mMachineTriple = triple.str();
 #elif LLVM_VERSION_MAJOR >= 19
-	const llvm::Triple triple(name);
-	const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
-	if (!target)
-		return false;
-	mMachine.reset(target->createTargetMachine(triple.str(), "generic", "", options, llvm::Reloc::PIC_));
-	module.setTargetTriple(triple.str());
+		const llvm::Triple triple(name);
+		const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
+		if (!target)
+			return false;
+		mMachine.reset(target->createTargetMachine(triple.str(), "generic", "", options, llvm::Reloc::PIC_));
+		if (!mMachine) {
+			error = "cannot create a target machine for " + name;
+			return false;
+		}
+		mMachineTriple = triple.str();
 #else
-	const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
-	if (!target)
-		return false;
-	mMachine.reset(target->createTargetMachine(name, "generic", "", options, llvm::Reloc::PIC_));
-	module.setTargetTriple(name);
+		const llvm::Target* target = llvm::TargetRegistry::lookupTarget(name, error);
+		if (!target)
+			return false;
+		mMachine.reset(target->createTargetMachine(name, "generic", "", options, llvm::Reloc::PIC_));
+		if (!mMachine) {
+			error = "cannot create a target machine for " + name;
+			return false;
+		}
+		mMachineTriple = name;
 #endif
-
-	if (!mMachine) {
-		error = "cannot create a target machine for " + name;
-		return false;
 	}
+
+	module.setTargetTriple(mMachineTriple);
 	module.setDataLayout(mMachine->createDataLayout());
 	return true;
 }
@@ -153,6 +167,15 @@ bool Backend::EmitObject(
 	passes.run(module);
 	out.flush();
 	return true;
+}
+
+std::string Backend::BitcodeBytes(llvm::Module& module)
+{
+	std::string bytes;
+	llvm::raw_string_ostream out(bytes);
+	llvm::WriteBitcodeToFile(module, out);
+	out.flush();
+	return bytes;
 }
 
 namespace {
@@ -363,6 +386,10 @@ namespace {
 		const std::filesystem::path& outputPath,
 		std::string& error)
 	{
+		llvm::InitializeNativeTarget();
+		llvm::InitializeNativeTargetAsmPrinter();
+		llvm::InitializeNativeTargetAsmParser();
+
 		namespace fs = std::filesystem;
 		const fs::path sourcePath = outputPath.string() + ".shim.cpp";
 		{
@@ -534,6 +561,7 @@ namespace {
 		const std::filesystem::path& output,
 		const std::string& triple,
 		bool debug,
+		const LinkOptions& options,
 		std::string& error)
 	{
 		const llvm::Triple t(triple);
@@ -566,8 +594,15 @@ namespace {
 		const std::string outputStr = output.string();
 		std::deque<std::string> argStorage;
 		argStorage.push_back("bytevite");
-		for (const std::string& o : objects)
-			argStorage.push_back(o);
+		for (const std::string& o : objects) {
+			if (o.size() >= 3 && o.compare(o.size() - 3, 3, ".bc") == 0) {
+				argStorage.push_back("-Xlinker");
+				argStorage.push_back(o);
+			}
+			else {
+				argStorage.push_back(o);
+			}
+		}
 		argStorage.push_back("-o");
 		argStorage.push_back(outputStr);
 		if (debug)
@@ -603,6 +638,12 @@ namespace {
 		for (const auto& job : jobs) {
 			const auto* cmd = llvm::dyn_cast<clang::driver::Command>(&job);
 			if (!cmd) continue;
+			bool isCc1 = false;
+			for (const auto* arg : cmd->getArguments())
+				if (arg && std::string_view(arg) == "-cc1")
+					isCc1 = true;
+			if (isCc1)
+				continue;
 			for (const auto* arg : cmd->getArguments())
 				linkArgStorage.push_back(arg);
 			gotLink = true;
@@ -622,6 +663,16 @@ namespace {
 		else if (flavor == "coff") {
 			for (const std::string& dir : GetBundledSysroot().lib)
 				linkArgStorage.push_back("/libpath:" + dir);
+		}
+
+		linkArgStorage.push_back("--lto-O" + std::to_string(std::max(0, options.ltoLevel)));
+		if (options.thinLto) {
+			unsigned jobs = options.thinLtoJobs;
+			if (jobs == 0)
+				jobs = std::max(1u, std::thread::hardware_concurrency());
+			linkArgStorage.push_back("--thinlto-jobs=" + std::to_string(jobs));
+			if (!options.thinLtoCacheDir.empty())
+				linkArgStorage.push_back("--thinlto-cache-dir=" + options.thinLtoCacheDir);
 		}
 
 		for (const std::string& a : linkArgStorage)
@@ -648,13 +699,14 @@ namespace {
 		return true;
 	}
 
-}
+} // anonymous namespace
 
 bool Backend::Link(
-	const std::string& object,
+	const std::vector<std::string>& objects,
 	const std::string& shim,
 	const std::string& output,
 	bool debug,
+	const LinkOptions& options,
 	std::string& error)
 {
 #ifdef _WIN32
@@ -699,13 +751,17 @@ bool Backend::Link(
 		}
 	}
 
-	std::vector<std::string> objects = { object, shimObj.string(), runtimeLib.string() };
+	std::vector<std::string> linkObjects = objects;
+	linkObjects.push_back(shimObj.string());
+	linkObjects.push_back(runtimeLib.string());
+
 	bool ok;
 	{
 		BYTEVITE_PROFILE_SCOPE("link");
-		ok = LinkInProcess(objects, output, triple, debug, error);
+		ok = LinkInProcess(linkObjects, output, triple, debug, options, error);
 	}
-	std::filesystem::remove(shimObj);
+	std::error_code ignored;
+	std::filesystem::remove(shimObj, ignored);
 	return ok;
 }
 

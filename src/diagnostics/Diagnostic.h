@@ -1,6 +1,7 @@
 #ifndef DIAGNOSTIC_H
 #define DIAGNOSTIC_H
 #include <map>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -63,6 +64,7 @@ public:
 	) const;
 
 private:
+	mutable std::mutex mMutex;
 	std::vector<Diagnostic> mItems;
 	std::map<std::string, std::string> mSources;
 };

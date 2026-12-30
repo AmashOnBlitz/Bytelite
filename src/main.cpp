@@ -7,6 +7,7 @@
 #include <sstream>
 #include <vector>
 #include <set>
+#include <thread>
 #include "frontend/Parser.h"
 #include "semantic/TypeTable.h"
 #include "diagnostics/Diagnostic.h"
@@ -103,6 +104,8 @@ namespace {
 			<< "  -O3                       Aggressive optimizations\n"
 			<< "  -g                        Generate debug information\n"
 			<< "  --emit-ir                 Emit LLVM IR instead of executable\n"
+			<< "  --thinlto                 Use ThinLTO (parallel)\n"
+			<< "  --profile                 Print per-stage build timings\n"
 			<< '\n'
 			<< "DEVELOPER TOOLS\n"
 			<< "  build <file.byt> --tokens  Dump the lexer tokens\n"
@@ -521,6 +524,7 @@ struct BuildOptions {
 	bool levelGiven = false;
 	OptLevel level = OptLevel::O2;
 	bool debug = false;
+	bool thinLto = false;
 };
 
 bool RunFrontend(
@@ -596,8 +600,9 @@ int RunValidations(
 	const std::string output = temp.str().str();
 	const std::string object = output + ".o";
 
+	LinkOptions validationLink;
 	const bool linked = backend.EmitObject(*module, object, error)
-		&& backend.Link(object, shim, output, false, error);
+		&& backend.Link(std::vector<std::string>{ object }, shim, output, false, validationLink, error);
 	const bool passed = linked && backend.Run(output, error);
 
 	std::error_code ignored;
@@ -641,6 +646,9 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		else if (option == "--profile") {
 			bytevite::profile::Enabled() = true;
 		}
+		else if (option == "--thinlto") {
+			options.thinLto = true;
+		}
 		else {
 			std::cerr << "error: unknown build option '" << option << "'\n";
 			return EXITUSAGE;
@@ -666,18 +674,6 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		}
 	}
 
-	CodeGen codegen(types, diags, path, options.debug);
-	{
-		BYTEVITE_PROFILE_SCOPE("codegen");
-		if (!codegen.Generate(program)) {
-			diags.Print(std::cerr, source);
-			return EXITDATAERR;
-		}
-		if (!diags.Items().empty())
-			diags.Print(std::cerr, source);
-	}
-	std::unique_ptr<llvm::Module> module = codegen.TakeModule();
-
 	{
 		BYTEVITE_PROFILE_SCOPE("validate");
 		const int validated = RunValidations(path, source, types, natives, program);
@@ -685,25 +681,54 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			return validated;
 	}
 
-	Backend backend;
-	std::string error;
-	if (!backend.Initialize(*module, error)) {
-		std::cerr << "error: " << error << "\n";
-		return EXITSOFTWARE;
-	}
-
-	OptLevel level = options.level;
-	if (!options.levelGiven && options.emitIr)
-		level = OptLevel::O0;
-	{
-		BYTEVITE_PROFILE_SCOPE("optimize");
-		backend.Optimize(*module, level);
-	}
-
 	if (options.emitIr) {
+		CodeGen codegen(types, diags, path, options.debug);
+		{
+			BYTEVITE_PROFILE_SCOPE("codegen");
+			if (!codegen.Generate(program)) {
+				diags.Print(std::cerr, source);
+				return EXITDATAERR;
+			}
+			if (!diags.Items().empty())
+				diags.Print(std::cerr, source);
+		}
+		std::unique_ptr<llvm::Module> module = codegen.TakeModule();
+
+		Backend backend;
+		std::string error;
+		if (!backend.Initialize(*module, error)) {
+			std::cerr << "error: " << error << "\n";
+			return EXITSOFTWARE;
+		}
+		OptLevel level = options.level;
+		if (!options.levelGiven)
+			level = OptLevel::O0;
+		{
+			BYTEVITE_PROFILE_SCOPE("optimize");
+			backend.Optimize(*module, level);
+		}
 		module->print(llvm::outs(), nullptr);
+		bytevite::profile::Report(std::cerr);
 		return EXITOK;
 	}
+
+	Backend backend;
+	std::string error;
+
+	std::vector<SplitModule> modules;
+	{
+		BYTEVITE_PROFILE_SCOPE("codegen");
+		unsigned jobs = std::max(1u, std::thread::hardware_concurrency());
+		if (const char* env = std::getenv("BYTEVITE_CODEGEN_JOBS"))
+			if (*env)
+				jobs = static_cast<unsigned>(std::max(1, std::atoi(env)));
+		if (!GenerateModules(types, diags, program, path, options.debug, jobs, modules, error)) {
+			diags.Print(std::cerr, source);
+			return EXITDATAERR;
+		}
+	}
+	if (!diags.Items().empty())
+		diags.Print(std::cerr, source);
 
 	if (options.output.empty()) {
 		std::filesystem::path derived(path);
@@ -729,26 +754,56 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		return EXITUSAGE;
 	}
 
+	std::vector<std::string> objects;
+	std::vector<std::filesystem::path> temps;
+	for (SplitModule& module : modules) {
+		if (!backend.Initialize(*module.module, error)) {
+			std::cerr << "error: " << error << "\n";
+			return EXITSOFTWARE;
+		}
+
+		const std::string bytes = Backend::BitcodeBytes(*module.module);
+		llvm::SmallString<256> temp;
+		if (std::error_code failed = llvm::sys::fs::createTemporaryFile("bytevite", "bc", temp)) {
+			std::cerr << "error: cannot create a temporary file: " << failed.message() << "\n";
+			return EXITSOFTWARE;
+		}
+		const std::string tempPath = temp.str().str();
+		{
+			std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+			out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+			if (!out) {
+				std::cerr << "error: cannot write '" << tempPath << "'\n";
+				return EXITSOFTWARE;
+			}
+		}
+		objects.push_back(tempPath);
+		temps.push_back(tempPath);
+	}
+
+	std::vector<const llvm::Module*> liveModules;
+	for (SplitModule& module : modules)
+		if (module.module)
+			liveModules.push_back(module.module.get());
+
 	std::string shim;
 	{
 		BYTEVITE_PROFILE_SCOPE("shim-generate");
-		if (!GenerateShim(*module, natives, types, shim, error)) {
+		if (!GenerateShimMulti(liveModules, std::set<std::string>{}, natives, types, shim, error)) {
 			std::cerr << "error: " << error << "\n";
 			return EXITSOFTWARE;
 		}
 	}
 
-	const std::string object = options.output + ".o";
-	{
-		BYTEVITE_PROFILE_SCOPE("emit-object");
-		if (!backend.EmitObject(*module, object, error)) {
-			std::cerr << "error: " << error << "\n";
-			return EXITSOFTWARE;
-		}
-	}
+	LinkOptions linkOptions;
+	linkOptions.ltoLevel = static_cast<int>(options.level);
+	linkOptions.thinLto = options.thinLto;
 
-	const bool linked = backend.Link(object, shim, options.output, options.debug, error);
-	std::filesystem::remove(object);
+	const bool linked = backend.Link(objects, shim, options.output, options.debug, linkOptions, error);
+	for (const std::filesystem::path& temp : temps) {
+		std::error_code cleanup;
+		std::filesystem::remove(temp, cleanup);
+	}
 	if (!linked) {
 		std::cerr << "error: " << error << "\n";
 		return EXITSOFTWARE;
@@ -810,7 +865,6 @@ int main(int argc, char* argv[]) {
 		return RunSelfTest();
 	if (arg == "--gen-stdlib")
 		return GenerateStdLib(argc > 2 ? argv[2] : "stdlib");
-
 	if (arg.starts_with("-")) {
 		std::cerr << "error: unknown option '" << arg << "'\n";
 		return EXITUSAGE;

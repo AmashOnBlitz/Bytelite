@@ -16,22 +16,25 @@ const char* StageName(Stage stage)
 
 void DiagnosticList::Add(Stage stage, const std::string& file, int line, int column, const std::string& message)
 {
+	const std::lock_guard<std::mutex> guard(mMutex);
 	mItems.push_back(
 		{ stage,
 		file,
 		line,
 		column,
-		message 
+		message
 		});
 }
 
 void DiagnosticList::AddWarning(Stage stage, const std::string& file, int line, int column, const std::string& message)
 {
+	const std::lock_guard<std::mutex> guard(mMutex);
 	mItems.push_back({ stage, file, line, column, message, true });
 }
 
 void DiagnosticList::AddSource(const std::string& file, const std::string& text)
 {
+	const std::lock_guard<std::mutex> guard(mMutex);
 	mSources[file] = text;
 }
 

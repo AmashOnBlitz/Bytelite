@@ -22,7 +22,14 @@ public:
 	CodeGen(TypeTable& types, DiagnosticList& diags, const std::string& file, bool debug, bool validate = false);
 
 	bool Generate(std::vector<StatementPointer>& program);
+	bool GenerateForModule(std::vector<StatementPointer>& program);
 	std::unique_ptr<llvm::Module> TakeModule();
+
+	void ConfigureSplit(
+		const std::string& ownerFile,
+		bool isEntry,
+		const std::vector<std::string>& initNames,
+		const std::string& ownInitName);
 
 private:
 	struct CodegenError {};
@@ -106,6 +113,8 @@ private:
 	bool Terminated() const;
 	bool Reachable(const llvm::BasicBlock* target) const;
 
+	bool GenerateImpl(std::vector<StatementPointer>& program);
+	bool Owns(const Statement& statement) const;
 	void DeclareProgram(std::vector<StatementPointer>& program);
 	void EmitGlobals(std::vector<StatementPointer>& program);
 	void EmitFunction(FunctionStatement& function);
@@ -200,6 +209,11 @@ private:
 	std::string mFile;
 	bool mDebug;
 	bool mValidate;
+	bool mSplit = false;
+	std::string mOwnerFile;
+	bool mIsEntry = false;
+	std::vector<std::string> mInitNames;
+	std::string mOwnInitName;
 	llvm::LLVMContext mContext;
 	std::unique_ptr<llvm::Module> mModule;
 	llvm::IRBuilder<> mBuilder;
@@ -229,4 +243,25 @@ private:
         };
         std::vector<ThrowFrame> mThrows;
 };
+
+struct SplitModule {
+	std::string file;
+	std::unique_ptr<class CodeGen> generator;
+	std::unique_ptr<llvm::Module> module;
+};
+
+std::vector<std::string> ProgramModuleFiles(
+	const std::vector<StatementPointer>& program,
+	const std::string& entryFile);
+
+bool GenerateModules(
+	TypeTable& types,
+	DiagnosticList& diags,
+	std::vector<StatementPointer>& program,
+	const std::string& entryFile,
+	bool debug,
+	unsigned jobs,
+	std::vector<SplitModule>& out,
+	std::string& error);
+
 #endif // !CODEGEN_H

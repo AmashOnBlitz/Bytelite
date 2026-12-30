@@ -1,7 +1,10 @@
 #include "CodeGen.h"
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <set>
+#include <thread>
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/IR/DIBuilder.h>
@@ -40,6 +43,16 @@ std::unique_ptr<llvm::Module> CodeGen::TakeModule()
 
 bool CodeGen::Generate(std::vector<StatementPointer>& program)
 {
+	return GenerateImpl(program);
+}
+
+bool CodeGen::GenerateForModule(std::vector<StatementPointer>& program)
+{
+	return GenerateImpl(program);
+}
+
+bool CodeGen::GenerateImpl(std::vector<StatementPointer>& program)
+{
 	try {
 		DeclareProgram(program);
 		EmitGlobals(program);
@@ -47,20 +60,23 @@ bool CodeGen::Generate(std::vector<StatementPointer>& program)
 		for (auto& statement : program) {
 			auto* function = dynamic_cast<FunctionStatement*>(statement.get());
 			if (function && !function->isNative && function->body && function->typeParams.empty()
-				&& (mValidate || !function->isValidation))
+				&& (mValidate || !function->isValidation)
+				&& Owns(*statement))
 				EmitFunction(*function);
 
 			auto* typeDecl = dynamic_cast<TypeDeclStatement*>(statement.get());
 			if (typeDecl) {
+				const bool ownedType = Owns(*statement);
 				for (auto& method : typeDecl->methods) {
 					auto* fn = dynamic_cast<FunctionStatement*>(method.get());
-					if (fn && !fn->isNative && fn->body)
+					if (fn && !fn->isNative && fn->body && ownedType)
 						EmitFunction(*fn);
 				}
 			}
 		}
 
-		EmitEntry(program);
+		if (!mSplit || mIsEntry)
+			EmitEntry(program);
 	}
 	catch (const CodegenError&) {
 		return false;
@@ -678,9 +694,12 @@ llvm::Function* CodeGen::FunctionFor(const FunctionSymbol& symbol, int line, int
                 : LowerType(symbol.returnType, line, column);
 
 	auto* type = llvm::FunctionType::get(result, params, false);
+	const llvm::Function::LinkageTypes linkage = isNative
+		? llvm::Function::ExternalLinkage
+		: (mSplit ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage);
 	auto* function = llvm::Function::Create(
 		type,
-		isNative ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage,
+		linkage,
 		symbol.mangled,
 		mModule.get()
 	);
@@ -788,6 +807,15 @@ llvm::Value* CodeGen::WrapNullable(const Type* nullableType, llvm::Value* value,
 
 void CodeGen::StoreLine(int line)
 {
+	if (mSplit && !mModule->getNamedGlobal("bl_line")) {
+		new llvm::GlobalVariable(
+			*mModule,
+			mBuilder.getInt32Ty(),
+			false,
+			llvm::GlobalValue::ExternalLinkage,
+			nullptr,
+			"bl_line");
+	}
 	llvm::Constant* slot = mModule->getOrInsertGlobal("bl_line", mBuilder.getInt32Ty());
 	mBuilder.CreateStore(mBuilder.getInt32(line), slot);
 }
@@ -882,8 +910,8 @@ void CodeGen::EmitGlobals(std::vector<StatementPointer>& program)
 	auto* type = llvm::FunctionType::get(mBuilder.getVoidTy(), false);
 	mGlobalInit = llvm::Function::Create(
 		type,
-		llvm::Function::InternalLinkage,
-		"bl_init_globals",
+		mSplit ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage,
+		mSplit ? mOwnInitName : "bl_init_globals",
 		mModule.get()
 	);
 	mCurrent = mGlobalInit;
@@ -894,27 +922,55 @@ void CodeGen::EmitGlobals(std::vector<StatementPointer>& program)
 		if (!decl)
 			continue;
 
+		const bool owned = !mSplit || statement->file == mOwnerFile;
+
 		if (decl->isRef) {
-			auto* slot = new llvm::GlobalVariable(
-				*mModule,
-				RefType(),
-				false,
-				llvm::GlobalValue::InternalLinkage,
-				llvm::Constant::getNullValue(RefType()),
-				decl->name
-			);
-			mBuilder.CreateStore(mBuilder.CreateLoad(RefType(), BindRef(*decl->init)), slot);
-			mGlobals[decl->symbolId] = slot;
-			mElementRefs.insert(decl->symbolId);
+			if (owned) {
+				auto* slot = new llvm::GlobalVariable(
+					*mModule,
+					RefType(),
+					false,
+					llvm::GlobalValue::ExternalLinkage,
+					llvm::Constant::getNullValue(RefType()),
+					decl->name
+				);
+				mBuilder.CreateStore(mBuilder.CreateLoad(RefType(), BindRef(*decl->init)), slot);
+				mGlobals[decl->symbolId] = slot;
+				mElementRefs.insert(decl->symbolId);
+			}
+			else if (!mModule->getNamedGlobal(decl->name)) {
+				mGlobals[decl->symbolId] = new llvm::GlobalVariable(
+					*mModule,
+					RefType(),
+					false,
+					llvm::GlobalValue::ExternalLinkage,
+					nullptr,
+					decl->name
+				);
+			}
 			continue;
 		}
 
 		llvm::Type* valueType = LowerType(decl->resolvedType, decl->line, decl->column);
+		if (!owned) {
+			if (!mModule->getNamedGlobal(decl->name)) {
+				mGlobals[decl->symbolId] = new llvm::GlobalVariable(
+					*mModule,
+					valueType,
+					false,
+					llvm::GlobalValue::ExternalLinkage,
+					nullptr,
+					decl->name
+				);
+			}
+			continue;
+		}
+
 		auto* global = new llvm::GlobalVariable(
 			*mModule,
 			valueType,
 			false,
-			llvm::GlobalValue::InternalLinkage,
+			mSplit ? llvm::GlobalValue::ExternalLinkage : llvm::GlobalValue::InternalLinkage,
 			llvm::Constant::getNullValue(valueType),
 			decl->name
 		);
@@ -1036,7 +1092,16 @@ void CodeGen::EmitEntry(std::vector<StatementPointer>& program)
 		return;
 	}
 
-	mBuilder.CreateCall(mGlobalInit);
+	if (mSplit) {
+		auto* voidFn = llvm::FunctionType::get(mBuilder.getVoidTy(), false);
+		for (const std::string& name : mInitNames) {
+			llvm::FunctionCallee callee = mModule->getOrInsertFunction(name, voidFn);
+			mBuilder.CreateCall(callee);
+		}
+	}
+	else {
+		mBuilder.CreateCall(mGlobalInit);
+	}
 
 	llvm::Function* target = FunctionFor(*userMain->symbol, userMain->line, userMain->column);
 	llvm::Value* result = mBuilder.CreateCall(target);
@@ -2800,4 +2865,125 @@ void CodeGen::GuardPanic(llvm::Value* condition, const std::string& message, int
 	mBuilder.CreateUnreachable();
 
 	mBuilder.SetInsertPoint(success);
+}
+
+bool CodeGen::Owns(const Statement& statement) const
+{
+	if (!mSplit)
+		return true;
+	if (statement.file.empty())
+		return mIsEntry;
+	return statement.file == mOwnerFile;
+}
+
+void CodeGen::ConfigureSplit(
+	const std::string& ownerFile,
+	bool isEntry,
+	const std::vector<std::string>& initNames,
+	const std::string& ownInitName)
+{
+	mSplit = true;
+	mOwnerFile = ownerFile;
+	mIsEntry = isEntry;
+	mInitNames = initNames;
+	mOwnInitName = ownInitName;
+}
+
+namespace {
+
+	std::string SanitizeTag(const std::string& file, std::size_t index)
+	{
+		std::string stem = std::filesystem::path(file).stem().string();
+		std::string safe;
+		for (char c : stem) {
+			const bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+				|| (c >= '0' && c <= '9') || c == '_';
+			safe += keep ? c : '_';
+		}
+		if (safe.empty())
+			safe = "m";
+		return safe + "_" + std::to_string(index);
+	}
+
+}
+
+bool GenerateModules(
+	TypeTable& types,
+	DiagnosticList& diags,
+	std::vector<StatementPointer>& program,
+	const std::string& entryFile,
+	bool debug,
+	unsigned jobs,
+	std::vector<SplitModule>& out,
+	std::string& error)
+{
+	const std::vector<std::string> files = ProgramModuleFiles(program, entryFile);
+
+	std::vector<std::string> initNames;
+	initNames.reserve(files.size());
+	for (std::size_t i = 0; i < files.size(); i++)
+		initNames.push_back("bl_init_g_" + SanitizeTag(files[i], i));
+
+	out.clear();
+	out.resize(files.size());
+	for (std::size_t i = 0; i < files.size(); i++)
+		out[i].file = files[i];
+
+	std::atomic<std::size_t> next(0);
+	std::atomic<bool> failed(false);
+
+	const auto worker = [&]() {
+		for (;;) {
+			const std::size_t index = next.fetch_add(1);
+			if (index >= files.size() || failed.load())
+				return;
+			CodeGen* codegen = new CodeGen(types, diags, files[index], debug);
+			codegen->ConfigureSplit(
+				files[index],
+				files[index] == entryFile,
+				initNames,
+				initNames[index]);
+			const bool ok = codegen->GenerateForModule(program);
+			if (ok) {
+				out[index].module = codegen->TakeModule();
+				out[index].generator.reset(codegen);
+			}
+			else {
+				delete codegen;
+				if (!failed.exchange(true))
+					error = "code generation failed for module '" + files[index] + "'";
+			}
+		}
+	};
+
+	const unsigned threads = std::max(1u, std::min(jobs ? jobs : 1u,
+		static_cast<unsigned>(files.size())));
+	if (threads <= 1) {
+		worker();
+	}
+	else {
+		std::vector<std::thread> pool;
+		pool.reserve(threads);
+		for (unsigned i = 0; i < threads; i++)
+			pool.emplace_back(worker);
+		for (auto& thread : pool)
+			thread.join();
+	}
+	return !failed.load();
+}
+
+std::vector<std::string> ProgramModuleFiles(
+	const std::vector<StatementPointer>& program,
+	const std::string& entryFile)
+{
+	std::vector<std::string> files;
+	std::set<std::string> seen;
+	for (auto& statement : program) {
+		std::string file = statement->file.empty() ? entryFile : statement->file;
+		if (seen.insert(file).second)
+			files.push_back(file);
+	}
+	if (seen.insert(entryFile).second)
+		files.push_back(entryFile);
+	return files;
 }
