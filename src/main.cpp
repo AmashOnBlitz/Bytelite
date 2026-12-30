@@ -116,11 +116,17 @@ namespace {
 			<< "  --emit-ir                 Emit LLVM IR instead of executable\n"
 			<< "  --cache-dir <path>        Build cache directory (default: "
 			<< DefaultCacheDir().generic_string() << ")\n"
-			<< "  --no-cache                Disable the build cache for this build\n"
+			<< "  --no-cache                Do not read or write the build cache\n"
+			<< "  --fresh                   Rebuild everything and replace the cached results\n"
 			<< "  --thinlto                 Use ThinLTO (default with 4+ cores)\n"
 			<< "  --full-lto                Use full LTO (default with fewer cores)\n"
-			<< "  --gc-cache [MiB]          Collect build cache garbage (default limit 2048 MiB)\n"
-			<< "  --profile                 Print per-stage build timings\n"
+			<< "  --gc-cache [MiB]          Collect cache garbage after the build (default limit 2048 MiB)\n"
+			<< "  --profile[=opt]           Time an optimized build (cache and LTO as usual)\n"
+			<< "  --profile=full            Time a full build: -O0, no cache, no LTO\n"
+			<< '\n'
+			<< "CACHE COMMANDS\n"
+			<< "  --gc-cache [MiB] [--cache-dir <path>]   Collect build cache garbage\n"
+			<< "  --clear-cache [--cache-dir <path>]      Delete every cached result\n"
 			<< '\n'
 			<< "DEVELOPER TOOLS\n"
 			<< "  build <file.byt> --tokens  Dump the lexer tokens\n"
@@ -139,6 +145,12 @@ namespace {
 			<< "  Use '" << CLINAME << " build <file" << FILEEXTENSION
 			<< ">' to compile.\n"
 			<< '\n';
+	}
+
+	bool IsNumber(std::string_view text)
+	{
+		return !text.empty() && std::all_of(text.begin(), text.end(),
+			[](char c) { return c >= '0' && c <= '9'; });
 	}
 
 	bool ReadFile(const std::string& path, std::string& out) {
@@ -655,6 +667,10 @@ struct BuildOptions {
 	bool noCache = false;
 	bool thinLto = false;
 	bool fullLto = false;
+	bool fresh = false;
+	bool gcCache = false;
+	std::uintmax_t cacheCap = kCacheCap;
+	bool fullProfile = false;
 };
 
 bool RunFrontend(
@@ -833,8 +849,6 @@ std::string SignatureSurface(
 {
 	std::vector<std::string> parts;
 	for (const FunctionSymbol& function : functions.All()) {
-		if (function.isGenericInstance)
-			continue;
 		std::string text = function.mangled;
 		for (std::size_t i = 0; i < function.params.size(); i++) {
 			text += "|" + SerializeType(function.params[i]);
@@ -895,20 +909,25 @@ std::string ModuleCacheKey(
 	const std::string& file,
 	const std::map<std::string, std::vector<std::string>>& importGraph,
 	const std::string& surface,
-	bool debug)
+	bool debug,
+	OptLevel level,
+	bool thinLto)
 {
 	std::vector<std::string> parts;
 	parts.push_back(std::string(bytevite::build::VERSION));
 	parts.push_back(debug ? "g" : "");
+	parts.push_back(thinLto ? "thin" : "");
+	parts.push_back("O" + std::to_string(static_cast<int>(level)));
 	parts.push_back("surface:" + surface);
 
+	const std::string canonical = std::filesystem::weakly_canonical(file).string();
 	bool ok = false;
-	std::string own = BuildCache::HashFile(file, ok);
+	std::string own = BuildCache::HashFile(canonical, ok);
 	if (!ok)
 		return {};
-	parts.push_back(file + ":" + own);
+	parts.push_back(canonical + ":" + own);
 
-	for (const std::string& imported : ModuleClosure(file, importGraph)) {
+	for (const std::string& imported : ModuleClosure(canonical, importGraph)) {
 		std::string digest = BuildCache::HashFile(imported, ok);
 		if (!ok)
 			return {};
@@ -940,11 +959,21 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		else if (option == "-g") {
 			options.debug = true;
 		}
-		else if (option == "--profile") {
+		else if (option == "--profile" || option == "--profile=opt" || option == "--profile=full") {
 			bytevite::profile::Enabled() = true;
+			options.fullProfile = option == "--profile=full";
+			bytevite::profile::Mode() = options.fullProfile ? "full" : "opt";
+		}
+		else if (option == "--fresh") {
+			options.fresh = true;
+		}
+		else if (option == "--gc-cache") {
+			options.gcCache = true;
+			if (i + 1 < argc && IsNumber(argv[i + 1]))
+				options.cacheCap = std::strtoull(argv[++i], nullptr, 10) * 1024 * 1024;
 		}
 		else if (option == "--cache-dir") {
-			if (i + 1 >= argc) {
+			if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("-")) {
 				std::cerr << "error: '--cache-dir' needs a path\n";
 				return EXITUSAGE;
 			}
@@ -963,6 +992,30 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			std::cerr << "error: unknown build option '" << option << "'\n";
 			return EXITUSAGE;
 		}
+	}
+
+	const bool cacheRequested = !options.cacheDir.empty() || options.fresh || options.gcCache;
+	const bool ltoRequested = options.thinLto || options.fullLto;
+	if (options.fullProfile) {
+		if (cacheRequested || ltoRequested || (options.levelGiven && options.level != OptLevel::O0)) {
+			std::cerr << "error: '--profile=full' cannot be combined with optimization, LTO or cache options\n";
+			return EXITUSAGE;
+		}
+		options.level = OptLevel::O0;
+		options.levelGiven = true;
+		options.noCache = true;
+	}
+	if (options.noCache && cacheRequested) {
+		std::cerr << "error: '--no-cache' cannot be combined with '--cache-dir', '--fresh' or '--gc-cache'\n";
+		return EXITUSAGE;
+	}
+	if (options.thinLto && options.fullLto) {
+		std::cerr << "error: choose either '--thinlto' or '--full-lto'\n";
+		return EXITUSAGE;
+	}
+	if (ltoRequested && options.level == OptLevel::O0) {
+		std::cerr << "error: LTO needs -O1 or higher\n";
+		return EXITUSAGE;
 	}
 
 	std::string source;
@@ -987,7 +1040,8 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 
 	BuildCache cache(options.noCache
 		? std::filesystem::path{}
-		: (options.cacheDir.empty() ? DefaultCacheDir() : std::filesystem::path(options.cacheDir)));
+		: (options.cacheDir.empty() ? DefaultCacheDir() : std::filesystem::path(options.cacheDir)),
+		options.fresh);
 	if (!options.noCache && !cache.Enabled())
 		std::cerr << "note: no usable cache directory (set HOME or --cache-dir); building without a cache\n";
 
@@ -1026,13 +1080,14 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			backend.Optimize(*module, level);
 		}
 		module->print(llvm::outs(), nullptr);
-		bytevite::profile::Report(std::cerr);
 		return EXITOK;
 	}
 
 	Backend backend;
 	std::string error;
 	const bool directObjects = options.level == OptLevel::O0;
+	const bool thinLto = !directObjects
+		&& (options.thinLto || (!options.fullLto && std::thread::hardware_concurrency() >= 4));
 
 	std::vector<std::string> files = ProgramModuleFiles(program, path);
 	std::map<std::string, std::string> keys;
@@ -1041,12 +1096,17 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 	const std::string artifactExt = directObjects ? ".o" : ".bc";
 	if (cache.Enabled()) {
 		BYTEVITE_PROFILE_SCOPE("cache-lookup");
-		const std::string surface = SignatureSurface(functions, types, program);
+		std::vector<std::string> layout{ SignatureSurface(functions, types, program) };
+		for (const std::string& file : files)
+			layout.push_back(std::filesystem::weakly_canonical(file).string());
+		const std::string surface = BuildCache::CombineHashes(layout);
 		for (const std::string& file : files) {
-			const std::string key = ModuleCacheKey(file, importGraph, surface, options.debug);
+			const std::string key = ModuleCacheKey(file, importGraph, surface, options.debug, options.level, thinLto);
 			keys[file] = key;
 			std::filesystem::path bc;
-			if (!key.empty() && cache.Find("module", key, artifactExt, bc)) {
+			std::filesystem::path nativesList;
+			if (!key.empty() && cache.Find("module", key, artifactExt, bc)
+				&& cache.Find("module", key, ".nat", nativesList)) {
 				cachedBc[file] = bc;
 				skip.insert(file);
 			}
@@ -1184,6 +1244,11 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			return EXITSOFTWARE;
 		}
 
+		if (!directObjects) {
+			BYTEVITE_PROFILE_SCOPE("optimize");
+			backend.Optimize(*module.module, options.level, true, thinLto);
+		}
+
 		std::string nativesText;
 		for (const llvm::Function& function : *module.module) {
 			if (function.isDeclaration() && nativeMangled.count(function.getName().str())) {
@@ -1214,7 +1279,7 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 			}
 		}
 		else {
-			const std::string bytes = Backend::BitcodeBytes(*module.module);
+			const std::string bytes = Backend::BitcodeBytes(*module.module, thinLto);
 			if (cache.Enabled() && !keys[module.file].empty()) {
 				std::filesystem::path stored;
 				if (!cache.Store("module", keys[module.file], ".bc", bytes, stored)) {
@@ -1262,13 +1327,12 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 
 	LinkOptions linkOptions;
 	linkOptions.ltoLevel = static_cast<int>(options.level);
-	bool thinLto = options.thinLto;
-	if (!thinLto && !options.fullLto && std::thread::hardware_concurrency() >= 4)
-		thinLto = true;
+	linkOptions.thinLto = thinLto;
 	if (thinLto && cache.Enabled()) {
-		linkOptions.thinLto = true;
 		linkOptions.thinLtoCacheDir = (cache.Root() / "thinlto").string();
 		std::error_code ec;
+		if (options.fresh)
+			std::filesystem::remove_all(linkOptions.thinLtoCacheDir, ec);
 		std::filesystem::create_directories(linkOptions.thinLtoCacheDir, ec);
 	}
 	linkOptions.cache = cache.Enabled() ? &cache : nullptr;
@@ -1283,10 +1347,49 @@ int BuildProgram(const std::string& path, int argc, char* argv[], int first)
 		return EXITSOFTWARE;
 	}
 
-	if (cache.Enabled() && cache.Stores() > 0)
-		cache.CollectGarbage(kCacheCap);
+	if (cache.Enabled() && (options.gcCache || cache.Stores() > 0))
+		cache.CollectGarbage(options.cacheCap);
 
-	bytevite::profile::Report(std::cerr);
+	return EXITOK;
+}
+
+[[nodiscard]]
+int ManageCache(int argc, char* argv[])
+{
+	const bool clear = std::string_view(argv[1]) == "--clear-cache";
+	std::uintmax_t cap = kCacheCap;
+	std::filesystem::path directory = DefaultCacheDir();
+	for (int i = 2; i < argc; ++i) {
+		std::string_view option = argv[i];
+		if (option == "--cache-dir") {
+			if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("-")) {
+				std::cerr << "error: '--cache-dir' needs a path\n";
+				return EXITUSAGE;
+			}
+			directory = argv[++i];
+		}
+		else if (!clear && IsNumber(option)) {
+			cap = std::strtoull(argv[i], nullptr, 10) * 1024 * 1024;
+		}
+		else if (clear && !option.empty() && !option.starts_with("-")) {
+			directory = argv[i];
+		}
+		else {
+			std::cerr << "error: unknown cache option '" << option << "'\n";
+			return EXITUSAGE;
+		}
+	}
+
+	BuildCache cache(directory);
+	if (!cache.Enabled()) {
+		std::cerr << "error: no cache directory (set HOME or --cache-dir)\n";
+		return EXITUSAGE;
+	}
+	if (clear)
+		cache.Clear();
+	else
+		cache.CollectGarbage(cap);
+	std::cout << (clear ? "cleared " : "collected ") << cache.Root().string() << "\n";
 	return EXITOK;
 }
 
@@ -1343,31 +1446,8 @@ int main(int argc, char* argv[]) {
 		return RunSelfTest();
 	if (arg == "--gen-stdlib")
 		return GenerateStdLib(argc > 2 ? argv[2] : "stdlib");
-	if (arg == "--gc-cache") {
-		std::uintmax_t cap = kCacheCap;
-		if (argc > 2 && argv[2][0] >= '0' && argv[2][0] <= '9')
-			cap = std::strtoull(argv[2], nullptr, 10) * 1024 * 1024;
-		BuildCache cache(DefaultCacheDir());
-		if (!cache.Enabled()) {
-			std::cerr << "error: no cache directory (set HOME or --cache-dir)\n";
-			return EXITUSAGE;
-		}
-		cache.CollectGarbage(cap);
-		std::cout << "collected " << cache.Root().string() << "\n";
-		return EXITOK;
-	}
-	if (arg == "--clear-cache") {
-		BuildCache cache(argc > 2 && argv[2][0] && argv[2][0] != '-'
-			? std::filesystem::path(argv[2])
-			: DefaultCacheDir());
-		if (!cache.Enabled()) {
-			std::cerr << "error: no cache directory to clear (set HOME or --cache-dir)\n";
-			return EXITUSAGE;
-		}
-		cache.Clear();
-		std::cout << "cleared " << cache.Root().string() << "\n";
-		return EXITOK;
-	}
+	if (arg == "--gc-cache" || arg == "--clear-cache")
+		return ManageCache(argc, argv);
 
 	if (arg.starts_with("-")) {
 		std::cerr << "error: unknown option '" << arg << "'\n";
@@ -1391,7 +1471,11 @@ int main(int argc, char* argv[]) {
 		return PrintProgramAst(path);
 	}
 	if (arg == "build") {
-		return BuildProgram(path, argc, argv, iCmd);
+		const auto start = std::chrono::steady_clock::now();
+		const int code = BuildProgram(path, argc, argv, iCmd);
+		bytevite::profile::Add("total", std::chrono::steady_clock::now() - start);
+		bytevite::profile::Report(std::cerr);
+		return code;
 	}
 	std::cerr << "error: running scripts is not implemented yet (got '" << arg << "')\n";
 	return EXITUSAGE;

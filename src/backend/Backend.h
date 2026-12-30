@@ -32,13 +32,13 @@ public:
 	~Backend();
 
 	bool Initialize(llvm::Module& module, std::string& error);
-	void Optimize(llvm::Module& module, OptLevel level);
+	void Optimize(llvm::Module& module, OptLevel level, bool preLink = false, bool thinLto = false);
 	bool EmitObject(
 		llvm::Module& module,
 		const std::string& path,
 		std::string& error
 	);
-	static std::string BitcodeBytes(llvm::Module& module);
+	static std::string BitcodeBytes(llvm::Module& module, bool thinLto);
 
 	bool Link(
 		const std::vector<std::string>& objects,

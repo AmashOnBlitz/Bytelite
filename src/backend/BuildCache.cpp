@@ -16,6 +16,8 @@
 
 namespace {
 
+	constexpr const char* kCacheEntries[] = { "module", "shim", "exe", "thinlto" };
+
 	std::string ToHex(const std::array<uint8_t, 32>& digest)
 	{
 		static const char* digits = "0123456789abcdef";
@@ -30,15 +32,15 @@ namespace {
 
 }
 
-BuildCache::BuildCache(std::filesystem::path root)
-	: mRoot(std::move(root))
+BuildCache::BuildCache(std::filesystem::path root, bool fresh)
+	: mRoot(std::move(root)), mFresh(fresh)
 {
 }
 
 bool BuildCache::Find(const std::string& kind, const std::string& key, const std::string& ext,
 					  std::filesystem::path& out) const
 {
-	if (!Enabled())
+	if (!Enabled() || mFresh)
 		return false;
 	out = mRoot / kind / (key + ext);
 	std::error_code ec;
@@ -72,6 +74,8 @@ bool BuildCache::Store(const std::string& kind, const std::string& key, const st
 	if (ec) {
 		std::error_code ignored;
 		std::filesystem::remove(temp, ignored);
+		if (!std::filesystem::exists(finalPath, ignored))
+			return false;
 	}
 	mStores.fetch_add(1, std::memory_order_relaxed);
 	out = finalPath;
@@ -83,7 +87,7 @@ void BuildCache::Clear() const
 	if (!Enabled())
 		return;
 	std::error_code ignored;
-	for (const char* entry : { "module", "shim", "exe", "thinlto" }) {
+	for (const char* entry : kCacheEntries) {
 		std::filesystem::remove_all(mRoot / entry, ignored);
 	}
 }
@@ -102,21 +106,23 @@ void BuildCache::CollectGarbage(std::uintmax_t maxBytes) const
 	std::vector<Entry> entries;
 	std::uintmax_t total = 0;
 
-	std::error_code ec;
-	for (std::filesystem::recursive_directory_iterator it(mRoot, ec), end;
-		 !ec && it != end;
-		 it.increment(ec)) {
-		std::error_code statEc;
-		if (!it->is_regular_file(statEc) || statEc)
-			continue;
-		const std::uintmax_t size = it->file_size(statEc);
-		if (statEc)
-			continue;
-		const std::filesystem::file_time_type mtime = it->last_write_time(statEc);
-		if (statEc)
-			continue;
-		entries.push_back({ it->path(), size, mtime });
-		total += size;
+	for (const char* name : kCacheEntries) {
+		std::error_code ec;
+		for (std::filesystem::recursive_directory_iterator it(mRoot / name, ec), end;
+			 !ec && it != end;
+			 it.increment(ec)) {
+			std::error_code statEc;
+			if (!it->is_regular_file(statEc) || statEc)
+				continue;
+			const std::uintmax_t size = it->file_size(statEc);
+			if (statEc)
+				continue;
+			const std::filesystem::file_time_type mtime = it->last_write_time(statEc);
+			if (statEc)
+				continue;
+			entries.push_back({ it->path(), size, mtime });
+			total += size;
+		}
 	}
 
 	if (total <= maxBytes)

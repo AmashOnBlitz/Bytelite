@@ -9,7 +9,7 @@
 
 class BuildCache {
 public:
-	explicit BuildCache(std::filesystem::path root);
+	explicit BuildCache(std::filesystem::path root, bool fresh = false);
 
 	bool Enabled() const { return !mRoot.empty(); }
 	const std::filesystem::path& Root() const { return mRoot; }
@@ -30,6 +30,7 @@ public:
 
 private:
 	std::filesystem::path mRoot;
+	bool mFresh = false;
 	mutable std::atomic<long long> mStores{0};
 };
 

@@ -30,6 +30,11 @@ inline bool& Enabled() {
 	return e;
 }
 
+inline std::string& Mode() {
+	static std::string m;
+	return m;
+}
+
 inline void EnableFromEnvironment() {
 	static const bool done = [] {
 		const char* env = std::getenv("BYTEVITE_PROFILE");
@@ -64,18 +69,21 @@ inline void Report(std::ostream& out) {
 		return;
 	std::lock_guard<std::mutex> lock(Mutex());
 	using ms = std::chrono::duration<double, std::milli>;
-	double sum = 0;
+	double total = 0;
+	if (!Mode().empty())
+		out << "profile mode " << Mode() << '\n';
 	for (const auto& entry : Stages()) {
-		if (entry.first == "total")
-			continue;
 		const double v = ms(entry.second.total).count();
-		sum += v;
+		if (entry.first == "total") {
+			total = v;
+			continue;
+		}
 		out << "profile " << entry.first << ' ' << v << " ms";
 		if (entry.second.count > 1)
 			out << " (" << entry.second.count << "x)";
 		out << '\n';
 	}
-	out << "profile total " << sum << " ms (sum of stages)\n";
+	out << "profile total " << total << " ms (wall clock)\n";
 }
 
 }

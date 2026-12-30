@@ -7,9 +7,16 @@
 #include <vector>
 #include "BuildInfo.h"
 #include "BuildCache.h"
+#include <llvm/Transforms/Utils/ModuleUtils.h>
+#include <llvm/Analysis/ModuleSummaryAnalysis.h>
+#include <llvm/Analysis/ProfileSummaryInfo.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LegacyPassManager.h>
+#include <llvm/Transforms/Utils/NameAnonGlobals.h>
+#if LLVM_VERSION_MAJOR >= 23
+#include <llvm/Transforms/Utils/AssignGUID.h>
+#endif
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
@@ -121,7 +128,7 @@ bool Backend::Initialize(llvm::Module& module, std::string& error)
 	return true;
 }
 
-void Backend::Optimize(llvm::Module& module, OptLevel level) {
+void Backend::Optimize(llvm::Module& module, OptLevel level, bool preLink, bool thinLto) {
 	llvm::LoopAnalysisManager loops;
 	llvm::FunctionAnalysisManager functions;
 	llvm::CGSCCAnalysisManager cgscc;
@@ -146,9 +153,19 @@ void Backend::Optimize(llvm::Module& module, OptLevel level) {
 		wanted = llvm::OptimizationLevel::O3;
 	}
 
-	llvm::ModulePassManager pipeline = level == OptLevel::O0
-		? builder.buildO0DefaultPipeline(wanted)
-		: builder.buildPerModuleDefaultPipeline(wanted);
+	llvm::ModulePassManager pipeline;
+	if (level == OptLevel::O0) {
+		pipeline = builder.buildO0DefaultPipeline(wanted);
+	}
+	else if (!preLink) {
+		pipeline = builder.buildPerModuleDefaultPipeline(wanted);
+	}
+	else if (thinLto) {
+		pipeline = builder.buildThinLTOPreLinkDefaultPipeline(wanted);
+	}
+	else {
+		pipeline = builder.buildLTOPreLinkDefaultPipeline(wanted);
+	}
 	pipeline.run(module, modules);
 }
 
@@ -179,11 +196,22 @@ bool Backend::EmitObject(
 	return true;
 }
 
-std::string Backend::BitcodeBytes(llvm::Module& module)
+std::string Backend::BitcodeBytes(llvm::Module& module, bool thinLto)
 {
 	std::string bytes;
 	llvm::raw_string_ostream out(bytes);
-	llvm::WriteBitcodeToFile(module, out);
+	if (thinLto) {
+		llvm::nameUnamedGlobals(module);
+#if LLVM_VERSION_MAJOR >= 23
+		llvm::AssignGUIDPass::runOnModule(module);
+#endif
+		llvm::ProfileSummaryInfo summary(module);
+		const llvm::ModuleSummaryIndex index = llvm::buildModuleSummaryIndex(module, nullptr, &summary);
+		llvm::WriteBitcodeToFile(module, out, false, &index, true);
+	}
+	else {
+		llvm::WriteBitcodeToFile(module, out);
+	}
 	out.flush();
 	return bytes;
 }
@@ -393,6 +421,7 @@ namespace {
 		const std::filesystem::path& resourceDir,
 		const std::string& triple,
 		bool debug,
+		int level,
 		const std::filesystem::path& outputPath,
 		std::string& error)
 	{
@@ -440,6 +469,7 @@ namespace {
 		const std::string sourceStr = sourcePath.string();
 		const std::string includeStr = includeRoot.string();
 		const std::string resourceStr = resourceDir.string();
+		const std::string levelStr = "-O" + std::to_string(std::max(0, level));
 		// Bundled MSVC CRT / Windows SDK headers, passed explicitly so a machine
 		// without Visual Studio (e.g. a fresh Windows install of the MSIX) does
 		// not depend on INCLUDE or on the driver discovering an MSVC install.
@@ -448,7 +478,7 @@ namespace {
 				"bytevite",
 				"-x", "c++",
 				"-std=c++20",
-				"-O1",
+				levelStr.c_str(),
 				"-w",
 				"-c",
 				sourceStr.c_str(),
@@ -718,13 +748,13 @@ namespace {
 			argv.push_back(a.c_str());
 
 		std::string exeKey;
-		if (options.cache && options.cache->Enabled()) {
+		if (options.cache && options.cache->Enabled() && !(debug && flavor == "coff")) {
 			std::vector<std::string> parts;
 			parts.push_back(std::string(bytevite::build::VERSION));
 			parts.push_back(triple);
 			parts.push_back(debug ? "g" : "");
 			parts.push_back("lto" + std::to_string(std::max(0, options.ltoLevel))
-				+ (options.thinLto ? "t" : ""));
+							+ (options.thinLto ? "t" : ""));
 			for (const char* arg : argv) {
 				const std::string candidate(arg ? arg : "");
 				if (candidate.empty())
@@ -794,12 +824,14 @@ namespace {
 		const std::string& shimSource,
 		const std::filesystem::path& includeRoot,
 		bool debug,
+		int level,
 		const std::string& triple)
 	{
 		std::vector<std::string> parts;
 		parts.push_back(std::string(bytevite::build::VERSION));
 		parts.push_back(triple);
 		parts.push_back(debug ? "debug" : "release");
+		parts.push_back("O" + std::to_string(std::max(0, level)));
 
 		std::set<std::filesystem::path> files;
 		std::deque<std::pair<std::filesystem::path, std::string>> pending;
@@ -855,7 +887,7 @@ namespace {
 		for (const auto& file : files)
 			sorted.push_back(file.generic_string());
 		for (const std::string& filePart : sorted) {
-				const std::filesystem::path file(filePart);
+			const std::filesystem::path file(filePart);
 			bool ok = false;
 			const std::string digest = BuildCache::HashFile(file, ok);
 			if (!ok)
@@ -920,20 +952,27 @@ bool Backend::Link(
 	const std::string triple = llvm::sys::getDefaultTargetTriple();
 
 	std::filesystem::path shimObj;
+	std::filesystem::path shimTemp;
 	bool fromCache = false;
-	bool storedInCache = false;
 	std::string key;
 	if (options.cache && options.cache->Enabled()) {
 		BYTEVITE_PROFILE_SCOPE("shim-cache-key");
-		key = ShimCacheKey(shim, includeRoot, debug, triple);
+		key = ShimCacheKey(shim, includeRoot, debug, options.ltoLevel, triple);
 		if (!key.empty() && options.cache->Find("shim", key, ".o", shimObj))
 			fromCache = true;
 	}
 	if (!fromCache) {
-		shimObj = output + ".shim.o";
+		llvm::SmallString<256> temp;
+		if (std::error_code failed = llvm::sys::fs::createTemporaryFile("bytevite-shim", "o", temp)) {
+			error = "cannot create a temporary file: " + failed.message();
+			return false;
+		}
+		shimTemp = temp.str().str();
+		shimObj = shimTemp;
 		BYTEVITE_PROFILE_SCOPE("shim-compile");
-		if (!CompileShimInProcess(shim, includeRoot, resourceDir, triple, debug, shimObj, error)) {
-			std::filesystem::remove(shimObj);
+		if (!CompileShimInProcess(shim, includeRoot, resourceDir, triple, debug, options.ltoLevel, shimObj, error)) {
+			std::error_code ignored;
+			std::filesystem::remove(shimTemp, ignored);
 			return false;
 		}
 		if (!key.empty() && options.cache && options.cache->Enabled()) {
@@ -942,7 +981,6 @@ bool Backend::Link(
 			if (ReadFileBytes(shimObj, bytes)
 				&& options.cache->Store("shim", key, ".o", bytes, stored)) {
 				shimObj = stored;
-				storedInCache = true;
 			}
 		}
 	}
@@ -956,9 +994,9 @@ bool Backend::Link(
 		BYTEVITE_PROFILE_SCOPE("link");
 		ok = LinkInProcess(linkObjects, output, triple, debug, options, error);
 	}
-	if (!fromCache && !storedInCache) {
+	if (!shimTemp.empty()) {
 		std::error_code ignored;
-		std::filesystem::remove(shimObj, ignored);
+		std::filesystem::remove(shimTemp, ignored);
 	}
 	return ok;
 }
