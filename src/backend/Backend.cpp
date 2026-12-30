@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <llvm/TargetParser/Triple.h>
 #include <thread>
 #include "../diagnostics/Profiling.h"
 #ifdef __APPLE__
@@ -46,6 +47,9 @@
 #include <limits.h>
 #endif
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -106,7 +110,7 @@ bool Backend::Initialize(llvm::Module& module, std::string& error)
 #endif
 	}
 
-	module.setTargetTriple(mMachineTriple);
+	module.setTargetTriple(llvm::Triple(mMachineTriple));
 	module.setDataLayout(mMachine->createDataLayout());
 	return true;
 }
