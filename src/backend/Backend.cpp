@@ -819,7 +819,10 @@ namespace {
 		}
 
 		parts.push_back(BuildCache::HashText(shimSource));
-		std::vector<std::string> sorted(files.begin(), files.end());
+		std::vector<std::string> sorted;
+		sorted.reserve(files.size());
+		for (const auto& file : files)
+			sorted.push_back(file.generic_string());
 		for (const std::string& filePart : sorted) {
 				const std::filesystem::path file(filePart);
 			bool ok = false;
