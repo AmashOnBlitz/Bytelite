@@ -358,6 +358,19 @@ if (NOT TARGET zstd::libzstd_shared)
     endif()
 endif()
 
+
+include(FetchContent)
+
+FetchContent_Declare(
+    toml11
+    GIT_REPOSITORY https://github.com/ToruNiina/toml11.git
+    GIT_TAG v4.4.0
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(toml11)
+
+
 include(GNUInstallDirs)
 
 set(BYTELET_INSTALLED_LIB_SUBDIR    "${CMAKE_INSTALL_LIBDIR}")
@@ -412,7 +425,7 @@ endforeach()
 # Build runtime as static library
 add_library(bytevite_runtime STATIC
     src/backend/runtime/Runtime.cpp
-)
+ "src/stdlib/hybrid/toml/toml.h" "src/stdlib/hybrid/BVNativeTypes.h")
 
 target_include_directories(bytevite_runtime PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/runtime
@@ -427,7 +440,7 @@ set_target_properties(bytevite_runtime PROPERTIES
 
 add_executable(bytevite_error_test
     src/tests/runtime/ErrorRuntimeTest.cpp
-)
+ "src/stdlib/hybrid/toml/toml.h" "src/stdlib/hybrid/BVNativeTypes.h")
 
 target_link_libraries(bytevite_error_test PRIVATE bytevite_runtime)
 
@@ -525,7 +538,7 @@ add_executable(${BYTELET_CLI_NAME}
     src/sandbox/NT_Graphic/Common/Types/Circle.h
     src/sandbox/NT_Graphic/Common/geometryAlgorithms/Algos.h
     src/stdlib/hybrid/filesystem/filesystem.h
-)
+ "src/stdlib/hybrid/toml/toml.h" "src/stdlib/hybrid/BVNativeTypes.h")
 
 # MSVC 14.52 rejects the Clang headers as C++23: constexpr unique_ptr is instantiated
 # while clang::DiagnosticConsumer is still incomplete. Only Backend.cpp includes them.
@@ -547,11 +560,11 @@ if(WIN32)
 
     target_sources(${BYTELET_CLI_NAME} PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/bytevite.rc"
-    )
+     "src/stdlib/hybrid/toml/toml.h" "src/stdlib/hybrid/BVNativeTypes.h")
 
     target_sources(${BYTELET_CLI_NAME} PRIVATE
         src/welcome/WelcomeWindow.cpp
-    )
+     "src/stdlib/hybrid/toml/toml.h" "src/stdlib/hybrid/BVNativeTypes.h")
 
     target_link_libraries(${BYTELET_CLI_NAME} PRIVATE
         d2d1
@@ -569,6 +582,7 @@ target_include_directories(${BYTELET_CLI_NAME} PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
+
 
 # Writes generated/stdlib/<library>.byt (native fn declarations) after every build
 add_custom_command(TARGET ${BYTELET_CLI_NAME} POST_BUILD
@@ -594,6 +608,7 @@ target_link_libraries(${BYTELET_CLI_NAME} PRIVATE
     ZLIB::ZLIB
     zstd::libzstd_static
     bytevite_runtime
+    toml11::toml11
 )
 
 if (MSVC)

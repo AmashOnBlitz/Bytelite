@@ -1,0 +1,24 @@
+Class Box
+{
+        var value: Int;
+
+        fn init(start: Int)
+        {
+                self.value = start;
+        }
+
+        fn get() -> Int
+        {
+                return self.value;
+        }
+
+        fn set(n: Int) -> Void
+        {
+                self.value = n;
+        }
+}
+
+fn triple(n: Int) -> Int
+{
+        return n * 3;
+}

@@ -1,0 +1,11 @@
+import "subfolder/multi_file_nested_lib.byt";
+
+fn main() -> Int
+{
+        var c = Box(3);
+        print(c.get());
+        c.set(9);
+        print(c.get());
+        print(triple(c.get()));
+        return 0;
+}

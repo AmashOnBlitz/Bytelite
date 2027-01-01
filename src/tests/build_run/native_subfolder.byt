@@ -1,0 +1,11 @@
+import cpp "native_subfolder/native_subfolder.h";
+
+native fn bump(a: Int) -> Int;
+native fn greet(s: String) -> String;
+
+fn main() -> Int
+{
+	print(bump(41));
+	print(greet("nested"));
+	return 0;
+}

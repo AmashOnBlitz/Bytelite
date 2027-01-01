@@ -1146,6 +1146,8 @@ std::vector<StatementPointer> Parser::ParseProgram() {
 				program.push_back(Declaration());
 			else if (Check(TokenType::KwRef))
 				program.push_back(RefDeclaration());
+			else if (Check(TokenType::Semicolon))
+				Advance();
 			else
 				Fail(Current(), "statements must be inside a function");
 		}

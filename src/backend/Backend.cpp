@@ -567,7 +567,9 @@ namespace {
 			fs::remove(sourcePath);
 			error = "in-process compile failed: " + diagOutput;
 #ifdef _WIN32
-			if (!sysroot.present)
+			// only a missing header points at the toolchain; other errors are in the code being compiled
+			if (diagOutput.find("file not found") == std::string::npos) {}
+			else if (!sysroot.present)
 				error += "\nhint: the bundled toolchain sysroot was not found at '" + sysroot.root +
 				"' and no Visual Studio install was usable. Reinstall Bytevite.";
 			else if (!sysroot.hasCxxHeaders)

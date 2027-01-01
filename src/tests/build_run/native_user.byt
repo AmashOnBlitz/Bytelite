@@ -1,4 +1,5 @@
 import cpp "native_user.h";
+import "filesystem";
 
 // native fn binds to the C++ function with the same name.
 // The header comes from the import cpp line above.
@@ -8,7 +9,8 @@ native fn isEven(n: Int) -> Bool;
 native fn shout(s: String) -> String;
 
 fn main() -> Int
-{
+{ 
+	tryParseInt("20");
 	print(twice(21));
 	print(halve(5.0));
 	print(isEven(4));

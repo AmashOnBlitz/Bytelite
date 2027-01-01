@@ -16,6 +16,7 @@
 #include <cerrno>
 #include <cctype>
 #include <climits>
+#include "../BVNativeTypes.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -35,10 +36,10 @@
 #endif
 
 //#define STR_BYTEVITE_INTERNAL_ERR "_$%@_Bytevite_Faced_Error_*&^#_"
-typedef std::string NT_PATH;
-typedef long long NT_INT;
+typedef BV_STR NT_PATH;
+typedef BV_INT NT_INT;
 #define STR_TO_NT_INT_CONV_METHOD std::stoll
-typedef long long FPRVectorID;
+typedef NT_INT FPRVectorID;
 #define APPLY_RECURSIVE_FILE_PROCESSING_MUTEX \
 std::lock_guard<std::recursive_mutex> lock(fileProcessingMutex)
 namespace fs = std::filesystem;
@@ -63,6 +64,31 @@ typedef enum class _FILESTATUS : std::uint8_t {
 	NAME_TOO_LONG,
 	RESOURCE_BUSY
 } FILESTATUS, * PFILESTATUS;
+
+inline std::string FileStatusToStatusString(const FILESTATUS status) {
+	switch (status)
+	{
+	case FILESTATUS::SUCCESS: return "Operation completed successfully";
+	case FILESTATUS::PENDING: return "Operation is awaiting execution";
+	case FILESTATUS::NOT_FOUND: return "No such file or directory";
+	case FILESTATUS::REQUEST_NOT_FOUND: return "No such file processing request";
+	case FILESTATUS::ALREADY_EXISTS: return "File or directory already exists";
+	case FILESTATUS::PERMISSION_DENIED: return "Permission denied";
+	case FILESTATUS::INVALID_PATH: return "Path is malformed or not permissible";
+	case FILESTATUS::NOT_A_FILE: return "Path does not refer to a regular file";
+	case FILESTATUS::NOT_A_DIRECTORY: return "Path does not refer to a directory";
+	case FILESTATUS::IO_ERROR: return "An input/output error occurred";
+	case FILESTATUS::UNKNOWN_ERROR: return "An unspecified error occurred";
+	case FILESTATUS::IN_PROGRESS: return "Operation is in progress";
+	case FILESTATUS::NOT_SUPPORTED: return "Operation is not supported";
+	case FILESTATUS::DIRECTORY_NOT_EMPTY: return "Directory is not empty";
+	case FILESTATUS::NO_SPACE: return "Insufficient space on device";
+	case FILESTATUS::READ_ONLY_FILESYSTEM: return "File system is read-only";
+	case FILESTATUS::NAME_TOO_LONG: return "File name or path exceeds the permitted length";
+	case FILESTATUS::RESOURCE_BUSY: return "Resource is currently in use";
+	default: return "Unrecognised status";
+	}
+}
 
 typedef enum _FileProcessingTask {
 	Create,

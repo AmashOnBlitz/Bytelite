@@ -306,6 +306,10 @@ bool GenerateShimMulti(
 		EmitSignature(decls, result, mangledName, params);
 		decls << ";\n";
 
+		// clang reports errors in this wrapper against this name instead of the temporary shim file
+		bodies << "#line 1 \""
+			<< (native.library.empty() ? std::string() : "library '" + native.library + "', ")
+			<< "native fn " << native.name << "\"\n";
 		EmitSignature(bodies, result, mangledName, params);
 		bodies << "\n{\n"
 			<< "\ttry {\n" << setup.str();

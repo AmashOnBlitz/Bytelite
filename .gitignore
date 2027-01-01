@@ -85,3 +85,8 @@ out/
 # Older duplicated extension snapshot
 /vscode-extension/syntaxes/*
 !/vscode-extension/syntaxes/bytevite.tmLanguage.json
+
+
+# Temporarily ignoring vs code extension
+.vs/
+vscode-extension/ 

@@ -1,0 +1,11 @@
+validate {
+    validate 2 + 2 expect 4;
+};
+
+Struct Box { var value: Int; };
+
+fn main() -> Int
+{
+    print("stray semicolons ok");
+    return 0;
+};
